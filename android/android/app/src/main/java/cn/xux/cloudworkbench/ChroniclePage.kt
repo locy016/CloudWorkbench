@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
@@ -27,6 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -291,31 +295,46 @@ import androidx.compose.ui.unit.sp
 
 @Composable private fun RegionComparison(events: List<HistoryEvent>, showLens: Boolean, open: (HistoryEvent) -> Unit) {
     val regions = events.groupBy { it.region }.entries.sortedBy { it.key.ordinal }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 600.dp) 2 else 1
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            regions.chunked(columns).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { (region, entries) ->
-                        Panel(Modifier.weight(1f)) {
-                            Text(region.label, color = Accent, style = MaterialTheme.typography.titleMedium)
-                            entries.forEach { event ->
-                                HorizontalDivider(color = Outline)
-                                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(event) }
-                                    .padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(if (showLens) "${event.date} · ${event.lens.label}" else event.date, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(event.title, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleMedium)
-                                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Accent)
-                                    }
-                                    HistoryParagraph(event.detail.substringBefore('。') + "。", Muted)
-                                }
-                            }
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        for ((region, entries) in regions) key(region) {
+            Panel(Modifier.testTag("comparison-${region.name}")) {
+                Text(region.label, color = Accent, style = MaterialTheme.typography.titleMedium)
+                entries.forEach { event ->
+                    HorizontalDivider(color = Outline)
+                    Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(event) }
+                        .padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(if (showLens) "${event.date} · ${event.lens.label}" else event.date, color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(event.title, Modifier.weight(1f), color = Ink, style = MaterialTheme.typography.titleMedium)
+                            Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = Accent)
                         }
+                        HistoryParagraph(event.detail.substringBefore('。') + "。", Muted)
                     }
-                    if (row.size < columns) Spacer(Modifier.weight(1f))
                 }
             }
+        }
+    }) { cards, constraints ->
+        val width = constraints.maxWidth
+        val gap = 12.dp.roundToPx()
+        val twoColumns = width >= 600.dp.roundToPx()
+        val firstWidth = (width - gap) / 2
+        val nextY = IntArray(2)
+        val placements = cards.mapIndexed { index, card ->
+            val column = if (twoColumns && nextY[1] < nextY[0]) 1 else 0
+            val fullWidth = !twoColumns || (index == cards.lastIndex && nextY[0] == nextY[1])
+            val cardWidth = when {
+                fullWidth -> width
+                column == 0 -> firstWidth
+                else -> width - gap - firstWidth
+            }
+            val placeable = card.measure(Constraints.fixedWidth(cardWidth))
+            val offset = IntOffset(if (column == 0) 0 else firstWidth + gap, nextY[column])
+            nextY[column] += placeable.height + gap
+            placeable to offset
+        }
+        val height = (maxOf(nextY[0], nextY[1]) - gap).coerceAtLeast(0)
+        layout(width, constraints.constrainHeight(height)) {
+            for ((card, offset) in placements) card.placeRelative(offset)
         }
     }
 }

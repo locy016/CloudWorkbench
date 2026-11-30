@@ -124,6 +124,21 @@ class ChronicleAcceptanceTest {
             capture(name)
         }
         compare("文化思想", 5, "culture")
+        val cards = listOf("China", "Egypt", "Iraq", "India").map {
+            compose.onNodeWithTag("comparison-$it").getUnclippedBoundsInRoot()
+        }
+        val (first, second, third, fourth) = cards
+        fun assertNear(actual: Float, expected: Float) = assertTrue("Expected $expected dp, got $actual dp",
+            kotlin.math.abs(actual - expected) < 1f)
+        if (first.left == second.left) {
+            cards.zipWithNext().forEach { (previous, next) -> assertNear(next.top.value - previous.bottom.value, 12f) }
+        } else {
+            assertNear(second.top.value, first.top.value)
+            val shorter = minOf(first.bottom, second.bottom)
+            assertNear(third.top.value - shorter.value, 12f)
+            assertTrue("第三张卡应填入较短列下方", third.left == if (first.bottom <= second.bottom) first.left else second.left)
+            assertNear(fourth.top.value, minOf(maxOf(first.bottom, second.bottom), third.bottom).value + 12f)
+        }
         compose.onNodeWithText("乌尔琴饰描绘动物奏乐").performScrollTo().performClick()
         compose.onNodeWithText("史料出处").assertIsDisplayed()
         compose.onNodeWithText("宾夕法尼亚大学博物馆 · 乌尔里拉琴饰板").assertIsDisplayed()
@@ -132,6 +147,11 @@ class ChronicleAcceptanceTest {
         compare("社会生活", 4, "society")
         compose.onNodeWithText("王墓工匠一家几代做同一门手艺").performScrollTo().performClick()
         compose.onNodeWithText("大都会艺术博物馆 · 新王国埃及的工匠墓").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithContentDescription("筛选维度").performScrollTo().performClick()
+        compose.onNode(hasText("经济交流") and hasAnyAncestor(isPopup())).performClick()
+        val only = compose.onNodeWithTag("comparison-China").getUnclippedBoundsInRoot()
+        assertNear((only.right - only.left).value, (maxOf(first.right, second.right) - first.left).value)
     }
 
     @Test fun timelinePreviewsRegionalSummariesBeforeEntering() {
