@@ -132,6 +132,10 @@ import org.json.JSONObject
                             DropdownMenuItem(text = { Text(format) }, onClick = {
                                 menu = false
                                 exportText = searchMarkdown(question, rows)
+                                val missing = result.optJSONArray("missing")
+                                if (missing != null && missing.length() > 0) {
+                                    exportText += "\n## 待补齐出处\n\n" + (0 until missing.length()).joinToString("\n") { "- " + missing.getString(it) }
+                                }
                                 val name = question.replace(Regex("""[^\p{L}\p{N} -]"""), "").take(55).ifBlank { "搜索结果" }
                                 if (format == "PDF") pdf.launch("$name.pdf") else md.launch("$name.md")
                             })
@@ -160,7 +164,9 @@ import org.json.JSONObject
                             Column(Modifier.fillMaxWidth().clickable(enabled = !busy || detailQuestion.isEmpty()) { selected = if (open) "" else label; follow = ""; detail = ""; detailQuestion = "" }
                                 .padding(vertical = 10.dp)) {
                                 Text(label, color = Accent, style = MaterialTheme.typography.labelLarge)
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (kind != "comparison") {
+                                    Text(cells.first().getString("text"))
+                                } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     cells.forEach { cell ->
                                         Column(Modifier.weight(1f)) {
                                             val subject = cell.optString("subject")
@@ -175,7 +181,10 @@ import org.json.JSONObject
                             }
                             if (open) {
                                 cells.forEach { cell ->
-                                    if (kind == "comparison") Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
+                                    if (kind == "comparison" || cells.size > 1) {
+                                        Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
+                                        if (kind != "comparison") Text(cell.getString("text"))
+                                    }
                                     cell.getJSONArray("sources").objects().forEach { source ->
                                         SourcePassage(source) { original = it }
                                     }
