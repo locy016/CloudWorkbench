@@ -52,7 +52,6 @@ enum class WorkbenchPage(val title: String) {
     Sessions("会话"),
     Browse("浏览"),
     Chronicle("史时"),
-    Experiments("实验"),
     Settings("设置")
 }
 
@@ -153,18 +152,10 @@ class WorkbenchModel internal constructor(
         androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
     internal val browserStatus get() = if (browserReady) "设备直连" else "请更新 Android WebView"
     var browserUrl by mutableStateOf("")
-    internal var searchOriginalUrl by mutableStateOf<String?>(null)
-    internal var browserFromSearch by mutableStateOf(false)
-    internal fun openSearchOriginal(link: String) {
-        searchOriginalUrl = link
-        browserFromSearch = true
-        tab = WorkbenchPage.Browse
-    }
     var browserSaved: android.os.Bundle? = null
     internal val browserBookmarks = BrowserBookmarks(prefs)
     internal val serverDataConnected get() = connected && !connecting && !reconnecting
     internal val newsFeed = NewsFeed(prefs) { connection.takeIf { serverDataConnected } }
-    internal val eventSearch = EventSearch { connection.takeIf { serverDataConnected } }
     internal val liveExchangeRates = LiveExchangeRates(prefs) { connection.takeIf { serverDataConnected } }
     internal val buildStatus = BuildStatus(prefs) { connection.takeIf { serverDataConnected && hostOnline } }
     internal val releaseApprovals = ReleaseApprovals { connection.takeIf { serverDataConnected && hostOnline } }

@@ -58,19 +58,18 @@ internal fun CopyNewsLink(link: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun OpenNewsOriginalLink(link: String, modifier: Modifier = Modifier, label: String = "打开原网页",
-    open: ((String) -> Unit)? = null) {
+internal fun OpenNewsOriginalLink(link: String, modifier: Modifier = Modifier) {
     val uri = Uri.parse(link)
     if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrEmpty()) return
     val context = LocalContext.current
     TextButton(onClick = {
-        if (open != null) open(link) else try {
+        try {
             context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: android.content.ActivityNotFoundException) {
             Toast.makeText(context, "设备上未找到能打开原网页的应用", Toast.LENGTH_SHORT).show()
         }
     }, modifier = modifier.testTag("openOriginalNewsPage"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("打开原网页", maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

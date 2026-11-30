@@ -22,7 +22,7 @@ internal data class NewsArticleBody(val blocks: List<NewsBodyBlock>, val truncat
 
 @Composable
 internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: Boolean, initialOriginal: Boolean,
-    openOriginal: ((String) -> Unit)? = null, onClose: () -> Unit) {
+    onClose: () -> Unit) {
     val id = article.readerId
     var body by remember(article) { mutableStateOf(feed.cachedArticle(id)) }
     var error by remember(article) { mutableStateOf<String?>(null) }
@@ -89,7 +89,7 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
                         modifier = Modifier.testTag("toggleNewsReaderLanguage")) {
                         Text(if (showOriginal) "查看译文" else "查看原文", maxLines = 1)
                     }
-                    article.link?.let { OpenNewsOriginalLink(it, open = openOriginal) }
+                    article.link?.let { OpenNewsOriginalLink(it) }
                 }
                 HorizontalDivider(color = Outline)
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("newsReaderContent"),

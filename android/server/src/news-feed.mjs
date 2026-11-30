@@ -26,7 +26,7 @@ function readQuery(parameters, sources) {
   return { sourceId, category, from, to, keyword: query.trim() };
 }
 
-export function addressKey(link) {
+function addressKey(link) {
   if (!link) return null;
   const address = new URL(link);
   for (const name of [...address.searchParams.keys()]) {
@@ -54,14 +54,6 @@ function deduplicate(sorted) {
   });
 }
 
-export function feedArticle(source, row) {
-  return {
-    sourceId: source.id, publisher: source.publisher,
-    title: row.title.slice(0, 512), summary: row.summary.slice(0, 512),
-    time: row.published, timeKind: row.timeKind, link: row.link, language: source.language ?? null
-  };
-}
-
 export async function aggregateNews(sources, parameters, readSource) {
   const { sourceId, category, from, to, keyword } = readQuery(parameters, sources);
   const selected = sources.filter(source => (sourceId === null || source.id === sourceId) &&
@@ -79,7 +71,11 @@ export async function aggregateNews(sources, parameters, readSource) {
       const searchable = normalize(row.title + ' ' + row.summary);
       return keywords.every(word => searchable.includes(word));
     })
-      .map(row => feedArticle(source, row));
+      .map(row => ({
+        sourceId: source.id, publisher: source.publisher,
+        title: row.title.slice(0, 512), summary: row.summary.slice(0, 512),
+        time: row.published, timeKind: row.timeKind, link: row.link, language: source.language ?? null
+      }));
     return { articles, cachedAt: stale ? new Date(fetched).toISOString() : null };
   }));
   const articles = [], unavailable = [], cached = [];

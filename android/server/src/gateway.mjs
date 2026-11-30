@@ -153,18 +153,6 @@ export class Gateway {
         if (url.search && (url.searchParams.size !== 1 || refresh !== '1')) throw fail(400, '无效的汇率刷新条件');
         return respond(200, await this.readExchangeRates({ refresh: refresh === '1' }));
       }
-      if (req.method === 'GET' && path === '/v1/server-data/experiments/search') {
-        if (!subject) throw fail(401, '搜索需通过已授权的 SSH 连接');
-        for await (const page of this.newsSources.search(url.searchParams)) {
-          if (res.destroyed) break;
-          if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8',
-            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-          res.write(JSON.stringify(page) + '\n');
-          if (res.writableLength > 1024 * 1024) { res.destroy(); break; }
-        }
-        if (!res.destroyed) res.end();
-        return;
-      }
       if (req.method === 'GET' && path === '/v1/server-data/news') {
         if (!subject) throw fail(401, '资讯需通过已授权的 SSH 连接读取');
         return respond(200, await this.newsSources.news(url.searchParams));
