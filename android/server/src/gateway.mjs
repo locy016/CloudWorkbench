@@ -50,7 +50,7 @@ export class Gateway {
     this.readBuildStatus = readBuildStatus;
     this.builds = builds;
     this.releaseApproval = releaseApproval;
-    this.search = new SearchJobs(store);
+    this.search = new SearchJobs(store, undefined, q => this.topicDesk.lead(q));
     this.topicDesk = new TopicDesk(store);
     this.newsSources = newsSources;
     this.translateNews = translateNews;
@@ -131,6 +131,17 @@ export class Gateway {
           }
         }
         if (req.method === 'POST' && path === '/v1/search') return respond(202, this.search.start(await this.body(req, 12000)));
+        const watch = /^\/v1\/search\/([a-f0-9-]{36})\/updates\/(\d{1,12})$/.exec(path);
+        if (watch && req.method === 'GET') {
+          const closed = new AbortController();
+          const stop = () => closed.abort();
+          res.once('close', stop);
+          try {
+            const job = await this.search.updates(watch[1], Number(watch[2]), closed.signal);
+            if (!res.destroyed) return respond(200, job);
+            return;
+          } finally { res.off('close', stop); }
+        }
         const match = /^\/v1\/search\/([a-f0-9-]{36})(\/cancel)?$/.exec(path);
         if (match && !match[2] && req.method === 'GET') return respond(200, this.search.get(match[1]));
         if (match?.[2] && req.method === 'POST') return respond(200, this.search.cancel(match[1]));

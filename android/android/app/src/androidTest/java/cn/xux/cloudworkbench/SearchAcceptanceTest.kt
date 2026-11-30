@@ -16,7 +16,7 @@ import java.io.File
 class SearchAcceptanceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    @Test fun verifiedSearchReconnectFollowUpAndCancel() {
+    private fun openPairedSearch(): WorkbenchModel {
         val activity = compose.activity
         val fixture = File(activity.filesDir, "download-ssh-fixture.key")
         assumeTrue("Requires a paired acceptance build", activity.packageName.endsWith(".acceptance") &&
@@ -32,6 +32,33 @@ class SearchAcceptanceTest {
         compose.openWorkbenchTab("实验")
         compose.onNodeWithTag("searchQuery").assertDoesNotExist()
         compose.onNodeWithTag("experimentSearchCard").performClick()
+
+        return vm
+    }
+
+    @Test fun timedVerifiedSections() {
+        val vm = openPairedSearch()
+        val question = "用两点说明 SQLite WAL 如何让读写并行，以及它对同时写入的限制，各给出一条官方文档原文。"
+        compose.onNodeWithTag("searchQuery").performTextReplacement(question)
+        val started = android.os.SystemClock.elapsedRealtime()
+        if (compose.onAllNodesWithText("打开结果").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithText("打开结果").performClick()
+            compose.onNodeWithText("重新检索此问题").performScrollTo().performClick()
+        } else compose.onNodeWithText("搜索").performClick()
+        compose.waitUntil(240000) {
+            compose.onAllNodesWithText("阶段发现").fetchSemanticsNodes().isNotEmpty() ||
+                vm.search.job?.optString("state") in searchTerminalStates
+        }
+        val first = android.os.SystemClock.elapsedRealtime() - started
+        val early = compose.onAllNodesWithText("阶段发现").fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(240000) { vm.search.job?.optString("state") in searchTerminalStates }
+        assertEquals("done", vm.search.job?.optString("state"))
+        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+        android.util.Log.i("SearchTiming", "early=$early firstMs=$first finalMs=$elapsed")
+    }
+
+    @Test fun verifiedSearchReconnectFollowUpAndCancel() {
+        val vm = openPairedSearch()
 
         fun submit(question: String, action: String) {
             if (compose.onAllNodesWithContentDescription("关闭结果").fetchSemanticsNodes().isNotEmpty()) {

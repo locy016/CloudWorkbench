@@ -61,6 +61,12 @@ export class TopicDesk {
     this.clock = clock;
     store.db.exec('CREATE TABLE IF NOT EXISTS search_topics(id INTEGER PRIMARY KEY CHECK(id=1), generated INTEGER NOT NULL, items TEXT NOT NULL)');
   }
+  lead(question) {
+    const edition = this.store.prepare('SELECT generated,items FROM search_topics WHERE id=1').get();
+    if (!edition || this.clock() - edition.generated >= 24 * hour) return null;
+    const topic = JSON.parse(edition.items).find(t => t.status === 'matched' && (t.question === question || t.hint === question));
+    return topic ? { title: topic.title, url: topic.url, quote: topic.quote, date: topic.date } : null;
+  }
   snapshot() {
     const now = this.clock();
     const record = this.store.prepare('SELECT generated,items FROM search_topics WHERE id=1').get();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../src/store.mjs';
 import { SearchJobs } from '../src/search-jobs.mjs';
-import { checkResult } from '../src/search-worker.mjs';
+import { checkResult, runSearch } from '../src/search-worker.mjs';
 
 const sample = { title: '测试', kind: 'answer', columns: [], rows: [{ label: '依据', cells: [{ text: '一项结论', refs: ['a'] }] }],
   sources: [{ id: 'a', title: '原文', url: 'https://example.org/test', quote: 'exact words in the original' }] };
@@ -74,4 +74,58 @@ test('verified excerpts arrive while another reference is pending and report ord
   } finally { slow.resolve(); }
   assert.deepEqual((await done).sources.map(s => s.id), ['0', '1', '2', '3']);
   assert.equal(updates.at(-1).completed, 4);
+});
+
+test('a matched section is readable before generation finishes and shares its fetched page with the final report', async () => {
+  const firstSection = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let reads = 0;
+  const generate = async (input, signal, progress, prompt, schema, publish) => {
+    publish({ ...sample.sources[0], id: 'f1', heading: '发现', text: '第一段' });
+    await resume.promise;
+    return { ...sample, sources: [], rows: [{ label: '依据', cells: [{ text: '', refs: ['f1'] }] }] };
+  };
+  const final = runSearch({}, new AbortController().signal, (_, detail) => {
+    if (detail?.finding) firstSection.resolve(detail.finding);
+  }, generate, async () => { reads++; return sample.sources[0].quote; });
+  try { assert.equal((await firstSection.promise).text, '第一段'); }
+  finally { resume.resolve(); }
+  const report = await final;
+  assert.equal(report.sources[0].status, 'matched');
+  assert.equal(report.rows[0].cells[0].text, '第一段');
+  assert.equal(reads, 1);
+});
+
+test('unmatched preliminary text is not published', async () => {
+  const updates = [];
+  await runSearch({}, new AbortController().signal, (_, detail) => updates.push(detail), async (i, s, p, t, schema, send) => {
+    send({ ...sample.sources[0], id: 'f1', heading: '无依据', text: '猜测', quote: 'not a matching quote' });
+    await new Promise(resolve => setImmediate(resolve));
+    return sample;
+  }, async () => sample.sources[0].quote);
+  assert.ok(!updates.some(d => d?.finding?.text === '猜测'));
+});
+
+test('a waiting reader wakes on a new section, cancellation, or client disconnect', async t => {
+  const store = new Store(':memory:');
+  let progress;
+  const jobs = new SearchJobs(store, async (_, signal, update) => {
+    progress = update;
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  });
+  t.after(async () => { await jobs.close(); store.close(); });
+  const job = jobs.start({id: randomUUID(), question: '搜索'});
+  await Promise.resolve();
+  const client = new AbortController();
+  const waiting = jobs.updates(job.id, job.progress.revision, client.signal);
+  progress('searching', { queries: ['new query'] });
+  const next = await waiting;
+  assert.ok(next.progress.revision > 0);
+  const leave = jobs.updates(job.id, next.progress.revision, client.signal);
+  client.abort();
+  await leave;
+  assert.equal(jobs.active.get(job.id).waiters.size, 0);
+  const cancelled = jobs.updates(job.id, next.progress.revision, new AbortController().signal);
+  jobs.cancel(job.id);
+  assert.equal((await cancelled).state, 'cancelled');
 });

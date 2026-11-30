@@ -44,17 +44,35 @@ internal fun SearchProcess(job: JSONObject, online: Boolean, cancelling: Boolean
             Text(current, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Accent, fontWeight = FontWeight.SemiBold)
         }
     }
+    val findings = progress?.optJSONArray("findings")?.objects().orEmpty()
+    if (findings.isNotEmpty()) {
+        Text("阶段发现", color = Muted, style = MaterialTheme.typography.labelMedium)
+        findings.forEach { finding ->
+            Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .52f), RoundedCornerShape(12.dp))
+                .padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(finding.getString("heading"), color = Accent, style = MaterialTheme.typography.titleMedium)
+                Text(finding.getString("text"), color = Ink, style = MaterialTheme.typography.bodyLarge)
+                Text(finding.getString("title") + " · “" + finding.getString("quote") + "”",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    if (findings.isEmpty()) progress?.optJSONObject("hotTopic")?.let { lead ->
+        Text("选题原文 · " + lead.optString("date"), color = Muted, style = MaterialTheme.typography.labelMedium)
+        Text(lead.getString("title"), color = Accent, style = MaterialTheme.typography.titleMedium)
+        Text(lead.getString("quote"), color = Ink, style = MaterialTheme.typography.bodyMedium)
+    }
     val queries = progress?.optJSONArray("queries")
     if (queries != null && queries.length() > 0) {
         Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("检索词", color = Muted, style = MaterialTheme.typography.labelMedium)
-            for (i in (queries.length() - 4).coerceAtLeast(0) until queries.length()) {
+            for (i in (queries.length() - (if (findings.isEmpty()) 4 else 1)).coerceAtLeast(0) until queries.length()) {
                 Text(queries.getString(i), color = Ink, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
     val excerpts = progress?.optJSONArray("excerpts")?.objects().orEmpty().takeLast(3)
-    if (excerpts.isNotEmpty()) {
+    if (findings.isEmpty() && excerpts.isNotEmpty()) {
         Text("已核验的网页摘录", color = Muted, style = MaterialTheme.typography.labelMedium)
         excerpts.forEach { excerpt ->
             Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = .45f), RoundedCornerShape(12.dp)).padding(12.dp)) {

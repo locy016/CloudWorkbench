@@ -80,10 +80,12 @@ internal class ExperimentSearch(private val prefs: SharedPreferences, private va
             val transport = connection() ?: return
             try {
                 val base = "/v1/search"
+                val revision = local.optJSONObject("progress")?.optLong("revision", -1L) ?: -1L
                 val value = when {
                     local.optString("state") == "submitting" -> transport.request(base, JSONObject().put("id", id)
                         .put("question", local.getString("question")).put("parent", local.opt("parent")))
                     cancelPending -> transport.request("$base/$id/cancel", JSONObject())
+                    revision >= 0 -> transport.sync("$base/$id/updates/$revision")
                     else -> transport.sync("$base/$id")
                 }
                 if (job?.optString("id") != id || transport !== connection()) return
@@ -93,7 +95,7 @@ internal class ExperimentSearch(private val prefs: SharedPreferences, private va
                 if (value.toString() != local.toString()) save(value)
                 if (value.getString("state") in searchTerminalStates) return
                 retry = 1000L
-                if (!cancelPending) delay(if (value.optString("state") == "searching") 800 else 450)
+                if (!cancelPending && value.optJSONObject("progress")?.has("revision") != true) delay(800)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
