@@ -11,29 +11,33 @@ import java.io.OutputStream
 import org.json.JSONObject
 
 internal fun searchMarkdown(
-    question: String, rows: List<JSONObject>, result: JSONObject, filter: String, replies: Map<String, JSONObject>
+    question: String, page: SearchNode, result: JSONObject, filter: String, replies: Map<String, JSONObject>,
+    choices: Map<String, String>
 ) = buildString {
-    appendLine("# $question")
-    if (filter.isNotBlank()) appendLine("\n筛选条件 · $filter")
-    for (row in rows) {
-        val label = row.getString("label")
-        appendLine(); appendLine("## $label")
-        appendFacts(row)
-        replies[label]?.let { reply ->
-            appendLine(); appendLine("### 追问 · ${reply.getString("question")}")
+    appendLine("# " + result.optString("pageTitle").ifBlank { question })
+    appendLine(); appendLine(question)
+    result.optString("scope").takeIf(String::isNotBlank)?.let { appendLine("\\n事件范围 · $it") }
+    if (filter.isNotBlank()) appendLine("\\n筛选条件 · $filter")
+    fun writeNode(node: SearchNode, selections: Map<String, String>, nested: Boolean = false) {
+        val title = node.title.ifBlank { node.label }
+        if (title.isNotBlank()) { appendLine(); appendLine("## $title") }
+        appendFacts(node.cells)
+        node.visibleChildren(selections).forEach { writeNode(it, selections, nested) }
+        if (!nested) replies[node.replyKey]?.let { reply ->
+            appendLine(); appendLine("### 追问 · " + reply.getString("question"))
             val detail = reply.getJSONObject("result")
-            for (item in detail.getJSONArray("rows").objects()) {
-                appendLine(); appendLine("#### ${item.getString("label")}")
-                appendFacts(item)
-            }
+            val prefix = node.replyKey + "/reply/"
+            val detailChoices = choices.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
+            readSearchView(detail, "")?.let { writeNode(it, detailChoices, true) }
             appendMissing(detail)
         }
     }
+    writeNode(page, choices)
     appendMissing(result)
 }
 
-private fun StringBuilder.appendFacts(row: JSONObject) {
-    for (cell in row.getJSONArray("cells").objects()) {
+private fun StringBuilder.appendFacts(cells: List<JSONObject>) {
+    for (cell in cells) {
         appendLine()
         val subject = cell.optString("subject")
         if (subject.isNotBlank()) appendLine("**$subject**")

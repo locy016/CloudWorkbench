@@ -13,8 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -58,19 +58,18 @@ import org.json.JSONObject
     var job by remember { mutableStateOf<Job?>(null) }
     var busy by remember { mutableStateOf(false) }
     val result = remember(encoded) { encoded.takeIf(String::isNotEmpty)?.let(::JSONObject) }
-    val rows = result?.getJSONArray("rows")?.objects().orEmpty().filter { row ->
-        row.getString("label").contains(filter, true) || row.getJSONArray("cells").objects().any {
-            it.getString("text").contains(filter, true)
-        }
-    }
-    fun search(input: String, node: String? = null) {
+    val page = remember(encoded, filter) { result?.let { readSearchView(it, filter) } }
+    val choices = remember { mutableStateMapOf<String, String>() }
+    var pending by remember { mutableStateOf("") }
+    var reading by remember { mutableStateOf(false) }
+    fun search(input: String, node: String? = null, prompt: String = follow) {
         if (input.isBlank() || busy) return
         focus.clearFocus()
         val submitted = input.trim().take(700)
-        val followQuestion = follow.trim()
+        val followQuestion = prompt.trim()
         message = ""
         if (node == null) {
-            replies.clear(); question = submitted; encoded = ""
+            replies.clear(); choices.clear(); reading = false; pending = ""; question = submitted; encoded = ""
             selected = ""; filter = ""; filtering = false
         }
         progress = "正在连接检索服务"; busy = true
@@ -85,7 +84,9 @@ import org.json.JSONObject
                             progress = if (hosts > 0 && queries > 0) "已检索 $queries 组关键词 · $hosts 个网站 · $count 段摘录"
                                 else event.getString("text")
                         }
-                        "result" -> if (node == null) encoded = event.toString() else {
+                        "result" -> if (node == null) {
+                            if (reading && encoded.isNotBlank()) pending = event.toString() else encoded = event.toString()
+                        } else {
                             replies[node] = JSONObject().put("question", followQuestion).put("result", event)
                         }
                         "error" -> message = event.getString("text")
@@ -132,19 +133,20 @@ import org.json.JSONObject
         }
         if (message.isNotBlank()) Text(message, color = Muted)
         if (result != null) {
-            val kind = result.getString("kind")
+            if (pending.isNotBlank()) TextButton(onClick = {
+                encoded = pending; pending = ""; selected = ""; reading = false; choices.clear()
+            }) { Text("查看更新后的结果") }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(when (kind) { "timeline" -> "事件进展"; "comparison" -> "差异对照"; else -> "搜索发现" },
-                    Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Text(result.optString("pageTitle").ifBlank { question }, Modifier.weight(1f), fontWeight = FontWeight.Bold)
                 TextButton(onClick = { filtering = !filtering; filter = "" }) { Text("筛选") }
                 var menu by remember { mutableStateOf(false) }
                 Box {
-                    TextButton(onClick = { menu = true }, enabled = rows.isNotEmpty()) { Text("保存") }
+                    TextButton(onClick = { menu = true }, enabled = page != null) { Text("保存") }
                     DropdownMenu(menu, { menu = false }) {
                         listOf("Markdown", "PDF").forEach { format ->
                             DropdownMenuItem(text = { Text(format) }, onClick = {
                                 menu = false
-                                exportText = searchMarkdown(question, rows, result, filter, replies)
+                                exportText = searchMarkdown(question, page ?: return@DropdownMenuItem, result, filter, replies, choices)
                                 val name = question.replace(Regex("""[^\p{L}\p{N} -]"""), "").take(55).ifBlank { "搜索结果" }
                                 if (format == "PDF") pdf.launch("$name.pdf") else md.launch("$name.md")
                             })
@@ -152,28 +154,42 @@ import org.json.JSONObject
                     }
                 }
             }
+            result.optString("scope").takeIf(String::isNotBlank)?.let { Text(it, color = Accent) }
             if (draft.trim() != question) Text(question, style = MaterialTheme.typography.bodySmall)
             if (filtering) OutlinedTextField(filter, { filter = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(), placeholder = { Text("筛选日期、事实或维度") })
             val missing = result.optJSONArray("missing")
             if (missing != null && missing.length() > 0) Text("待补齐出处 · " + (0 until missing.length()).joinToString("、") { missing.getString(it) }, style = MaterialTheme.typography.bodySmall, color = Muted)
-            if (rows.isEmpty()) Text("没有匹配的结果")
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(rows, key = { it.getString("label") }) { row ->
-                    val label = row.getString("label")
-                    val cells = row.getJSONArray("cells").objects()
-                    val open = selected == label
+            if (page == null) Text(if (filter.isNotEmpty()) "没有匹配的结果" else "网关尚未返回可展示的内容结构")
+            else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                SearchLayout(page, choices, { id, selectedId -> reading = true; choices[id] = selectedId }) { node ->
+                    val label = node.label
+                    val cells = node.cells
+                    val open = selected == node.id
+                    fun ask(text: String) {
+                        val contextCells = cells.take(3)
+                        val charactersPerCell = 240 / contextCells.size
+                        val contextFacts = contextCells.joinToString("；") { cell ->
+                            val subject = cell.optString("subject").take(charactersPerCell / 2)
+                            val fact = cell.getString("text").take(charactersPerCell - subject.length)
+                            listOf(subject, fact).filter(String::isNotBlank).joinToString("：")
+                        }
+                        search("只回答追问「$text」。选中「$label」：$contextFacts。原问题「${question.take(140)}」", node.replyKey, text)
+                    }
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                        if (kind == "timeline") Canvas(Modifier.width(20.dp).fillMaxHeight()) {
+                        if (node.type == "step") Canvas(Modifier.width(20.dp).fillMaxHeight()) {
                             val x = 6.dp.toPx()
                             drawLine(Outline, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
                             drawCircle(Accent, 4.dp.toPx(), Offset(x, 22.dp.toPx()))
                         }
                         Column(Modifier.weight(1f)) {
-                            Column(Modifier.fillMaxWidth().clickable { selected = if (open) "" else label; follow = "" }
+                            Column(Modifier.fillMaxWidth().clickable { reading = true; selected = if (open) "" else node.id; follow = "" }
                                 .padding(vertical = 10.dp)) {
-                                Text(label, color = Accent, style = MaterialTheme.typography.labelLarge)
-                                if (kind != "comparison") {
+                                val subject = cells.singleOrNull()?.optString("subject").orEmpty()
+                                val caption = if (node.type != "step" && subject.isNotBlank() && node.row!!.getJSONArray("cells").length() > 1)
+                                    "$label · $subject" else label
+                                Text(node.title.ifBlank { caption }, color = Accent, style = MaterialTheme.typography.labelLarge)
+                                if (cells.size == 1 || node.type == "step") {
                                     Text(cells.first().getString("text"))
                                 } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     cells.forEach { cell ->
@@ -185,41 +201,39 @@ import org.json.JSONObject
                                     }
                                 }
                                 val count = cells.flatMap { it.getJSONArray("sources").objects() }.distinctBy { it.getString("url") }.size
-                                Text(if (open) "收起出处 ▴" else "$count 篇出处 ▾",
+                                Text(if (node.type == "sources") { if (open) "收起追问 ▴" else "追问这一项 ▾" } else if (open) "收起出处 ▴" else "$count 篇出处 ▾",
                                     color = Accent, style = MaterialTheme.typography.labelMedium)
                             }
-                            if (open) {
+                            if (open || node.type == "sources") {
                                 cells.forEach { cell ->
-                                    if (kind == "comparison" || cells.size > 1) {
+                                    if (cells.size > 1) {
                                         Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
-                                        if (kind != "comparison") Text(cell.getString("text"))
+                                        if (node.type == "step") Text(cell.getString("text"))
                                     }
                                     cell.getJSONArray("sources").objects().forEach { source ->
                                         SourcePassage(source, openSource)
                                     }
                                 }
-                                OutlinedTextField(follow, { follow = it.take(200) }, singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(), placeholder = { Text("只追问这一项") },
-                                    trailingIcon = { TextButton(enabled = !busy && follow.isNotBlank(), onClick = {
-                                        val contextCells = cells.take(3)
-                                        val charactersPerCell = 240 / contextCells.size
-                                        val contextFacts = contextCells.joinToString("；") { cell ->
-                                            val subject = cell.optString("subject").take(charactersPerCell / 2)
-                                            val text = cell.getString("text").take(charactersPerCell - subject.length)
-                                            listOf(subject, text).filter(String::isNotBlank).joinToString("：")
-                                        }
-                                        search("只回答追问「$follow」。选中「$label」：$contextFacts。原问题「${question.take(140)}」", label)
-                                    }) { Text("追问") } })
-                                replies[label]?.let { reply ->
+                                if (open) {
+                                    node.questions.forEach { suggested ->
+                                        TextButton(onClick = { ask(suggested) }, enabled = !busy) { Text(suggested) }
+                                    }
+                                    OutlinedTextField(follow, { follow = it.take(200) }, singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(), placeholder = { Text("只追问这一项") },
+                                        trailingIcon = { TextButton(enabled = !busy && follow.isNotBlank(), onClick = { ask(follow) }) { Text("追问") } })
+                                }
+                                replies[node.replyKey]?.let { reply ->
                                     Text(reply.getString("question"), fontWeight = FontWeight.Bold)
                                     val detail = reply.getJSONObject("result")
-                                    for (item in detail.getJSONArray("rows").objects()) {
-                                        Text(item.getString("label"), color = Accent)
-                                        for (cell in item.getJSONArray("cells").objects()) {
-                                            if (cell.optString("subject").isNotBlank()) Text(cell.getString("subject"), fontWeight = FontWeight.Bold)
-                                            Text(cell.getString("text"))
-                                            for (source in cell.getJSONArray("sources").objects()) {
-                                                SourcePassage(source, openSource)
+                                    readSearchView(detail, "")?.let { subpage ->
+                                        val prefix = node.replyKey + "/reply/"
+                                        val detailChoices = choices.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.removePrefix(prefix) }
+                                        SearchLayout(subpage, detailChoices, { key, value -> choices[prefix + key] = value }) { part ->
+                                            Text(part.caption, color = Accent)
+                                            part.cells.forEach { cell ->
+                                                if (cell.optString("subject").isNotBlank()) Text(cell.getString("subject"), fontWeight = FontWeight.Bold)
+                                                Text(cell.getString("text"))
+                                                cell.getJSONArray("sources").objects().forEach { SourcePassage(it, openSource) }
                                             }
                                         }
                                     }
