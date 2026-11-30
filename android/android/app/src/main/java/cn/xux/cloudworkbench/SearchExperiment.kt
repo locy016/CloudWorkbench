@@ -1,0 +1,208 @@
+package cn.xux.cloudworkbench
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+@Composable internal fun SearchExperiment(vm: WorkbenchModel) {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    var draft by rememberSaveable { mutableStateOf("") }
+    var question by rememberSaveable { mutableStateOf("") }
+    var encoded by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf("") }
+    var follow by rememberSaveable { mutableStateOf("") }
+    var detail by rememberSaveable { mutableStateOf("") }
+    var detailQuestion by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("") }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    var progress by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val result = remember(encoded) { encoded.takeIf(String::isNotEmpty)?.let(::JSONObject) }
+    val rows = result?.getJSONArray("rows")?.objects().orEmpty().filter { row ->
+        row.getString("label").contains(filter, true) || row.getJSONArray("cells").objects().any {
+            it.getString("text").contains(filter, true)
+        }
+    }
+    fun search(input: String, local: Boolean = false) {
+        if (input.isBlank() || busy) return
+        focus.clearFocus()
+        val submitted = input.trim().take(700)
+        detail = ""; message = ""
+        if (local) detailQuestion = follow else {
+            detailQuestion = ""; question = submitted; encoded = ""
+            selected = ""; filter = ""; filtering = false
+        }
+        progress = "正在连接检索服务"; busy = true
+        job = scope.launch {
+            try {
+                vm.search(submitted).collect { event ->
+                    when (event.getString("type")) {
+                        "progress" -> progress = event.getString("text")
+                        "result" -> if (local) detail = event.toString() else encoded = event.toString()
+                        "error" -> message = event.getString("text")
+                    }
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) { message = error.message ?: "搜索未完成" }
+            finally { busy = false }
+        }
+    }
+    var exportText by rememberSaveable { mutableStateOf("") }
+    fun save(uri: Uri?, pdf: Boolean) {
+        if (uri == null) return
+        val content = exportText
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                        if (pdf) writeSearchPdf(content, out) else out.write(content.toByteArray())
+                    }
+                }
+            }.fold({ message = "已保存" }, { message = "保存失败 · ${it.message}" })
+        }
+    }
+    val md = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { save(it, false) }
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { save(it, true) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Text("智能搜索平台", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = draft, onValueChange = { draft = it.take(600) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), placeholder = { Text("搜索一个问题") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { if (!busy) { search(draft) } }),
+            trailingIcon = {
+                TextButton(onClick = {
+                    if (busy) job?.cancel() else { search(draft) }
+                }, enabled = busy || draft.isNotBlank()) { Text(if (busy) "停止" else "搜索") }
+            })
+        if (busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(progress, maxLines = 2, style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        if (message.isNotBlank()) Text(message, color = Muted)
+        if (result != null) {
+            val kind = result.getString("kind")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(when (kind) { "timeline" -> "事件进展"; "comparison" -> "差异对照"; else -> "搜索发现" },
+                    Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                TextButton(onClick = { filtering = !filtering; filter = "" }) { Text("筛选") }
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    TextButton(onClick = { menu = true }, enabled = rows.isNotEmpty()) { Text("保存") }
+                    DropdownMenu(menu, { menu = false }) {
+                        listOf("Markdown", "PDF").forEach { format ->
+                            DropdownMenuItem(text = { Text(format) }, onClick = {
+                                menu = false
+                                exportText = searchMarkdown(question, rows)
+                                val name = question.replace(Regex("""[^\p{L}\p{N} -]"""), "").take(55).ifBlank { "搜索结果" }
+                                if (format == "PDF") pdf.launch("$name.pdf") else md.launch("$name.md")
+                            })
+                        }
+                    }
+                }
+            }
+            if (draft.trim() != question) Text(question, style = MaterialTheme.typography.bodySmall)
+            if (filtering) OutlinedTextField(filter, { filter = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), placeholder = { Text("筛选日期、事实或维度") })
+            if (rows.isEmpty()) Text("没有匹配的结果")
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(rows) { row ->
+                    val label = row.getString("label")
+                    val cells = row.getJSONArray("cells").objects()
+                    val open = selected == label
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        if (kind == "timeline") Canvas(Modifier.width(20.dp).fillMaxHeight()) {
+                            val x = 6.dp.toPx()
+                            drawLine(Outline, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                            drawCircle(Accent, 4.dp.toPx(), Offset(x, 22.dp.toPx()))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Column(Modifier.fillMaxWidth().clickable(enabled = !busy || detailQuestion.isEmpty()) { selected = if (open) "" else label; follow = ""; detail = ""; detailQuestion = "" }
+                                .padding(vertical = 10.dp)) {
+                                Text(label, color = Accent, style = MaterialTheme.typography.labelLarge)
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    cells.forEach { cell ->
+                                        Column(Modifier.weight(1f)) {
+                                            val subject = cell.optString("subject")
+                                            if (subject.isNotBlank()) Text(subject, fontWeight = FontWeight.Bold)
+                                            Text(cell.getString("text"))
+                                        }
+                                    }
+                                }
+                                val count = cells.flatMap { it.getJSONArray("sources").objects() }.distinctBy { it.getString("url") }.size
+                                Text(if (open) "收起出处 ▴" else "$count 篇出处 ▾",
+                                    color = Accent, style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (open) {
+                                cells.forEach { cell ->
+                                    if (kind == "comparison") Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
+                                    cell.getJSONArray("sources").objects().forEach { source ->
+                                        SourcePassage(source) { message = it }
+                                    }
+                                }
+                                OutlinedTextField(follow, { follow = it.take(200) }, singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(), placeholder = { Text("只追问这一项") },
+                                    trailingIcon = { TextButton(enabled = !busy && follow.isNotBlank(), onClick = {
+                                        search("关于「${question.take(260)}」中「$label · ${cells.first().getString("text").take(140)}」，$follow", local = true)
+                                    }) { Text("追问") } })
+                                if (detail.isNotEmpty()) {
+                                    Text(detailQuestion, fontWeight = FontWeight.Bold)
+                                    for (item in JSONObject(detail).getJSONArray("rows").objects()) {
+                                        Text(item.getString("label"), color = Accent)
+                                        for (cell in item.getJSONArray("cells").objects()) {
+                                            Text(cell.getString("text"))
+                                            for (source in cell.getJSONArray("sources").objects()) {
+                                                SourcePassage(source) { message = it }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = Outline)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable private fun SourcePassage(source: JSONObject, error: (String) -> Unit) {
+    val context = LocalContext.current
+    Text(source.getString("quote"), style = MaterialTheme.typography.bodyMedium)
+    TextButton(onClick = {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.getString("url")))) }
+            .onFailure { error("无法打开原文") }
+    }) { Text("${source.getString("host")} · ${source.getString("title")} ↗") }
+}

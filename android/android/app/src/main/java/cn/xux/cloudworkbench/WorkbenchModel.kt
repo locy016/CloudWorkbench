@@ -52,6 +52,7 @@ enum class WorkbenchPage(val title: String) {
     Sessions("会话"),
     Browse("浏览"),
     Chronicle("史时"),
+    Experiments("实验"),
     Settings("设置")
 }
 
@@ -889,6 +890,8 @@ class WorkbenchModel internal constructor(
         }, refresh = item.approvalId != null)
     }
     private suspend fun request(path: String, body: JSONObject? = null) = connection.request(path, body)
+    internal fun search(query: String) = connection.search(query)
+
     suspend fun browserImage(url: String, cookie: String, agent: String): ByteArray {
         check(browserReady) { browserStatus }
         return downloadDirectBrowserImage(url, cookie, agent)
