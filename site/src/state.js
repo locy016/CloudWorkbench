@@ -19,17 +19,36 @@ export const focusMinutes = ref(15)
 export const remaining = ref(15 * 60)
 export const running = ref(false)
 export const focusDone = ref(false)
+export const focusStarted = ref(false)
 let deadline = 0
+let remainingMs = remaining.value * 1000
+let focusTimer
+function stopFocusTimer() {
+  clearInterval(focusTimer)
+  running.value = false
+}
 export function tickFocus(now = Date.now()) {
   if (!running.value) return
-  remaining.value = Math.max(0, Math.ceil((deadline - now) / 1000))
-  if (remaining.value === 0) { running.value = false; focusDone.value = true; notify('这一段专注结束了，休息一下吧。') }
+  remainingMs = Math.max(0, deadline - now)
+  remaining.value = Math.ceil(remainingMs / 1000)
+  if (remainingMs === 0) { stopFocusTimer(); focusDone.value = true; notify('这一段专注结束了，休息一下吧。') }
 }
-setInterval(tickFocus, 250)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tickFocus() })
-export function resetFocus(minutes = focusMinutes.value) { running.value = false; focusMinutes.value = minutes; remaining.value = minutes * 60; focusDone.value = false }
+export function resetFocus(minutes = focusMinutes.value) {
+  stopFocusTimer()
+  focusMinutes.value = minutes
+  focusStarted.value = false
+  remainingMs = minutes * 60_000
+  remaining.value = minutes * 60
+  focusDone.value = false
+}
 export function toggleFocus() {
-  if (running.value) { tickFocus(); running.value = false }
-  else { if (remaining.value === 0) resetFocus(); deadline = Date.now() + remaining.value * 1000; running.value = true; focusDone.value = false }
+  if (running.value) { tickFocus(); stopFocusTimer(); return }
+  if (remainingMs === 0) resetFocus()
+  deadline = Date.now() + remainingMs
+  running.value = true
+  focusStarted.value = true
+  focusDone.value = false
+  focusTimer = setInterval(tickFocus, 250)
 }
 export const clockText = computed(() => `${String(Math.floor(remaining.value / 60)).padStart(2, '0')}:${String(remaining.value % 60).padStart(2, '0')}`)

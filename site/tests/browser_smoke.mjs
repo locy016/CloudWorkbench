@@ -1,11 +1,12 @@
 // Optional real-browser QA. Keep Playwright outside application dependencies.
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 const { chromium } = await import(process.env.QIWULI_PLAYWRIGHT_MODULE || 'playwright')
 const base = process.env.QIWULI_PREVIEW_URL || 'http://127.0.0.1:8780'
 const output = new URL('../qa/', import.meta.url)
 await mkdir(output, { recursive: true })
-const browser = await chromium.launch({ headless: true })
+const browser = await chromium.launch({ headless: true, channel: process.env.QIWULI_BROWSER_CHANNEL })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true })
 const errors = []
 const page = await context.newPage()
@@ -27,7 +28,7 @@ try {
   await button('工具').click(); await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 3)
   await page.getByRole('searchbox').fill('不存在的项目'); await page.getByText('暂时没有找到这个项目').waitFor()
   await button('查看全部').click(); await page.waitForFunction(() => document.querySelectorAll('.project-card').length === 7)
-  await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur() }); await page.screenshot({ path: new URL('projects-desktop.png', output).pathname, fullPage: true })
+  await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur() }); await page.screenshot({ path: fileURLToPath(new URL('projects-desktop.png', output)), fullPage: true })
   for (const slug of ['pixel-garden', 'idea-lottery', 'daily-choice', 'breathing-space']) {
     await open('/projects/' + slug)
     await page.locator('.project-detail-hero .button').click()
@@ -47,7 +48,7 @@ try {
   const svg = await readFile(await download.path(), 'utf8'); assert.equal((svg.match(/<rect /g) || []).length, 144)
   await button('清空画布').click(); assert.equal(await cell.getAttribute('style'), original)
   await button('撤销').click(); assert.match(await page.locator('[data-cell="1"]').getAttribute('style'), /53, 93, 69/)
-  await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur() }); await page.screenshot({ path: new URL('garden-desktop.png', output).pathname, fullPage: true })
+  await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur() }); await page.screenshot({ path: fileURLToPath(new URL('garden-desktop.png', output)), fullPage: true })
   await button('灵感抽签').click(); await button('抽一张灵感签').click()
   const first = await page.locator('.idea-slip>p').innerText(); await button('再抽一张').click(); assert.notEqual(await page.locator('.idea-slip>p').innerText(), first)
   await button('创作').click(); await button('抽一张灵感签').click(); assert.ok((await page.locator('.idea-slip>p').innerText()).length > 10)
@@ -77,16 +78,37 @@ try {
   await button('片刻专注').click(); await button('开始专注').click(); await page.locator('.desktop-nav').getByRole('link', { name: '项目集', exact: true }).click()
   await page.locator('.desktop-nav').getByRole('link', { name: '实验室', exact: true }).click(); await button('片刻专注').click()
   await button('暂停').waitFor(); await button('暂停').click()
+  await button('5 分钟').click()
+  await page.evaluate(() => { Date.now = () => window.__qaOffset })
+  for (let i = 0; i < 2; i++) {
+    await button(i === 0 ? '开始专注' : '继续').click()
+    await page.evaluate(() => window.__qaOffset += 600)
+    await button('暂停').click()
+  }
+  assert.equal(await page.getByRole('timer', { name: '剩余专注时间' }).innerText(), '04:59')
+  await open('/journal/a-home-for-ideas')
+  await page.locator('.article-body').evaluate(el => el.scrollIntoView({ block: 'end', behavior: 'instant' }))
+  await page.waitForFunction(() => document.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow') === '100')
+  for (const detail of ['/journal/a-home-for-ideas', '/projects/pixel-garden']) {
+    await open(detail)
+    await page.evaluate(() => {
+      history.pushState(history.state, '', 'missing-detail')
+      window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
+    })
+    await page.getByRole('heading', { name: '这条小路还没有通向这里。' }).waitFor()
+  }
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     for (const tool of ['garden', 'ideas', 'choice', 'breath']) {
       await open('/lab?tool=' + tool); await noOverflow()
-      if (width === 390) { await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur() }); await page.screenshot({ path: new URL(`${tool}-mobile.png`, output).pathname, fullPage: true }) }
+      if (width === 390) { await page.evaluate(() => { window.scrollTo(0, 0); document.activeElement?.blur() }); await page.screenshot({ path: fileURLToPath(new URL(`${tool}-mobile.png`, output)), fullPage: true }) }
     }
     await open('/projects'); await noOverflow()
     await open('/'); await noOverflow()
   }
   await page.setViewportSize({ width: 390, height: 844 }); await button('打开导航').click()
+  await page.locator('#mobile-nav').getByRole('link', { name: '首页', exact: true }).click()
+  await button('打开导航').click()
   await page.locator('#mobile-nav').getByRole('link', { name: '实验室', exact: true }).click()
   assert.equal(await page.locator('#mobile-nav').count(), 0)
   const touchContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })

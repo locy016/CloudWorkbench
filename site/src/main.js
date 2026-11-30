@@ -18,15 +18,19 @@ import './experiments.css'
 const routes = [
   { path: '/', component: Home, meta: { title: '让作品与想法安放的地方' } },
   { path: '/projects', component: Projects, meta: { title: '项目集' } },
-  { path: '/projects/:id', component: Project, meta: { title: '项目' }, beforeEnter: to => projects.some(p => p.id === to.params.id) || '/404' },
+  { path: '/projects/:id', name: 'project', component: Project, meta: { title: '项目' } },
   { path: '/journal', component: Journal, meta: { title: '笔记' } },
-  { path: '/journal/:id', component: Article, meta: { title: '阅读笔记' }, beforeEnter: to => articles.some(a => a.id === to.params.id) || '/404' },
+  { path: '/journal/:id', name: 'article', component: Article, meta: { title: '阅读笔记' } },
   { path: '/lab', component: Lab, meta: { title: '小小实验室' } },
   { path: '/about', component: About, meta: { title: '关于栖物里' } },
   { path: '/contact', component: Contact, meta: { title: '联系' } },
   { path: '/:pathMatch(.*)*', component: NotFound, meta: { title: '页面未找到' } }
 ]
 const router = createRouter({ history: createWebHistory(), routes, scrollBehavior(to, from, saved) { return saved || (to.hash ? { el: to.hash, top: 100 } : { top: 0 }) } })
+router.beforeEach(to => {
+  if (to.name === 'project' && !projects.some(project => project.id === to.params.id)) return '/404'
+  if (to.name === 'article' && !articles.some(article => article.id === to.params.id)) return '/404'
+})
 router.afterEach(async to => {
   const item = to.path.startsWith('/journal/') ? articles.find(a => a.id === to.params.id) : projects.find(p => p.id === to.params.id)
   document.title = `${item?.title || item?.name || to.meta.title} · 栖物里 QIWULI`

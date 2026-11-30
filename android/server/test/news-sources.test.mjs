@@ -10,6 +10,16 @@ const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Trade bull
   '<published>2026-11-23T05:00:00Z</published><summary>Port traffic</summary>' +
   '<link rel="self" href="/self"/><link rel="alternate" href="/bulletin"/></entry></feed>';
 
+test('relative article links inherit the base of their own XML element', () => {
+  const xml = '<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/news/">' +
+    '<entry xml:base="region/"><link xml:base="today/" href="brief"/></entry>' +
+    '<entry><link href="second"/></entry></feed>';
+  const { rows } = parseFeed(xml, 'atom', 'https://test.example/feeds/index.atom');
+  assert.deepEqual(rows.map(row => row.link), [
+    'https://test.example/news/region/today/brief', 'https://test.example/news/second'
+  ]);
+});
+
 test('configured news feeds preserve fixed source parameters and omit retired resource entries', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'workbench-news-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

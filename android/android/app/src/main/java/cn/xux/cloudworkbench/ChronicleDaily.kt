@@ -180,8 +180,8 @@ internal object ChronicleDaily {
                 DailyItem(android.text.Html.fromHtml(match.groupValues[2], 0).toString().trim(), match.groupValues[3],
                     source.url.toHttpUrl().resolve(match.groupValues[1]).toString())
             }.toList()
-            source == DailySource.GoogleAI -> syndication(body).filter { modelNames.containsMatchIn(it.title) }
-            else -> syndication(body)
+            source == DailySource.GoogleAI -> syndication(body, source.url).filter { modelNames.containsMatchIn(it.title) }
+            else -> syndication(body, source.url)
         }
         return items.filter { it.title.isNotBlank() && it.url.toHttpUrlOrNull()?.isHttps == true }
             .distinctBy { it.url }.sortedByDescending { it.date }.take(8).also { check(it.isNotEmpty()) }
@@ -190,40 +190,74 @@ internal object ChronicleDaily {
     private val diplomacy = Regex("""<a\s+href="(\./\d{6}/t\d{8}_\d+\.shtml)"[^>]*>([^<]+?)[（(](\d{4}-\d{2}-\d{2})[）)]\s*</a>""")
     private val modelNames = Regex("Gemini|Gemma|Veo|Imagen|language model", RegexOption.IGNORE_CASE)
 
-    private fun syndication(body: String): List<DailyItem> {
+    private fun XmlPullParser.fieldText(): String {
+        val fieldDepth = depth
+        return buildString {
+            while (true) {
+                when (next()) {
+                    XmlPullParser.TEXT -> append(this@fieldText.text)
+                    XmlPullParser.END_TAG -> {
+                        if (depth == fieldDepth) break
+                        if (name in listOf("br", "p", "div", "li")) append(' ')
+                    }
+                    XmlPullParser.END_DOCUMENT -> error("订阅条目不完整")
+                }
+            }
+        }
+    }
+
+    internal fun syndication(body: String, sourceUrl: String): List<DailyItem> {
         val xml = Xml.newPullParser()
         xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
         xml.setInput(body.reader())
         val rows = mutableListOf<DailyItem>()
+        val bases = mutableMapOf<Int, okhttp3.HttpUrl?>(0 to sourceUrl.toHttpUrl())
         var depth = -1
         var title = ""
         var url = ""
-        var date = ""
+        var published = ""
+        var updated = ""
         var summary = ""
         while (xml.next() != XmlPullParser.END_DOCUMENT) {
             if (xml.eventType == XmlPullParser.START_TAG) {
+                val parent = bases[xml.depth - 1]
+                val relativeBase = xml.getAttributeValue("http://www.w3.org/XML/1998/namespace", "base")
+                val base = if (relativeBase == null) parent else parent?.resolve(relativeBase) ?: relativeBase.toHttpUrlOrNull()
+                bases[xml.depth] = base
                 if (depth < 0 && xml.name in setOf("item", "entry")) {
                     depth = xml.depth
-                    title = ""; url = ""; date = ""; summary = ""
+                    title = ""; url = ""; published = ""; updated = ""; summary = ""
                 } else if (xml.depth == depth + 1 && depth > 0) {
                     when (xml.name) {
-                        "title" -> title = xml.nextText().trim()
-                        "description", "summary" -> summary = android.text.Html.fromHtml(xml.nextText(), 0)
-                            .toString().replace("\uFFFC", "").replace(Regex("\\s+"), " ").trim().take(240)
+                        "title" -> title = xml.fieldText().trim()
+                        "description", "summary" -> {
+                            val xhtml = xml.getAttributeValue(null, "type") == "xhtml"
+                            val text = xml.fieldText()
+                            val plain = if (xhtml) text else android.text.Html.fromHtml(text, 0).toString()
+                            summary = plain.replace("\uFFFC", "").replace(Regex("\\s+"), " ").trim().take(240)
+                        }
                         "pubDate", "updated", "published" -> {
+                            val isUpdate = xml.name == "updated"
                             val value = xml.nextText().trim()
-                            date = runCatching { Instant.parse(value) }.recoverCatching {
+                            val day = runCatching { Instant.parse(value) }.recoverCatching {
                                 ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
-                            }.getOrNull()?.toString()?.take(10) ?: date
+                            }.getOrNull()?.toString()?.take(10)
+                            if (day != null) {
+                                if (isUpdate) updated = day else published = day
+                            }
                         }
                         "link" -> {
                             val href = xml.getAttributeValue(null, "href")
-                            if (href == null) url = xml.nextText().trim()
-                            else if (xml.getAttributeValue(null, "rel") in listOf(null, "alternate")) url = href
+                            val rel = xml.getAttributeValue(null, "rel")
+                            val link = href ?: xml.nextText().trim()
+                            if (link.isNotBlank() && rel in listOf(null, "alternate")) {
+                                (base?.resolve(link) ?: link.toHttpUrlOrNull())?.takeIf { it.isHttps }?.let { url = it.toString() }
+                            }
                         }
                     }
                 }
             } else if (xml.eventType == XmlPullParser.END_TAG && xml.depth == depth) {
+                val date = published.ifBlank { updated }
                 if (date.isNotBlank() && title.isNotBlank() && url.isNotBlank()) rows += DailyItem(title, date, url, summary)
                 depth = -1
             }

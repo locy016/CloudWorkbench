@@ -5,7 +5,12 @@ import { articles } from '../content.js'
 import { bookmarks, toggleBookmark, copyText } from '../state.js'
 import Icon from '../components/Icon.vue'
 const route = useRoute(); const article = computed(() => articles.find(a => a.id === route.params.id)); const progress = ref(0)
-function update() { const el = document.querySelector('.article-body'); if (!el) return; const r = el.getBoundingClientRect(); progress.value = Math.min(100, Math.max(0, (window.innerHeight - r.top) / (r.height + window.innerHeight) * 100)) }
+function update() {
+  const body = document.querySelector('.article-body')
+  if (!body) return
+  const { top, height } = body.getBoundingClientRect()
+  if (height > 0) progress.value = Math.min(100, Math.max(0, (window.innerHeight - top) / height * 100))
+}
 onMounted(() => { update(); window.addEventListener('scroll', update, { passive: true }); window.addEventListener('resize', update) })
 onUnmounted(() => { window.removeEventListener('scroll', update); window.removeEventListener('resize', update) })
 </script>

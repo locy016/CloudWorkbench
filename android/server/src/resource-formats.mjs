@@ -45,14 +45,17 @@ function linkUrl(text, endpoint) {
 export function parseFeed(xml, format, endpoint) {
   const atom = format === 'atom';
   const xmlParser = new SaxesParser({ xmlns: true });
-  const names = [];
+  const elements = [];
   const rows = [];
   let entry, depth, capture, root;
   xmlParser.on('doctype', () => { throw new Error('Feed DTD is not allowed'); });
   xmlParser.on('opentag', tag => {
-    const parent = names.at(-1);
-    names.push(tag.local);
-    const level = names.length;
+    const parent = elements.at(-1);
+    const inheritedBase = parent ? parent.base : endpoint;
+    const xmlBase = tag.attributes['xml:base']?.value;
+    const base = xmlBase === undefined ? inheritedBase : URL.parse(xmlBase, inheritedBase)?.href;
+    elements.push({ name: tag.local, base });
+    const level = elements.length;
     if (level === 1) {
       root = tag.local;
       if (atom ? root !== 'feed' || tag.uri !== 'http://www.w3.org/2005/Atom' :
@@ -61,7 +64,7 @@ export function parseFeed(xml, format, endpoint) {
       }
     }
     const isEntry = atom ? level === 2 && tag.local === 'entry' :
-      tag.local === 'item' && (root === 'rss' ? level === 3 && parent === 'channel' : level === 2);
+      tag.local === 'item' && (root === 'rss' ? level === 3 && parent.name === 'channel' : level === 2);
     if (isEntry) {
       entry = {};
       depth = level;
@@ -72,7 +75,7 @@ export function parseFeed(xml, format, endpoint) {
       if (atom && name === 'link') {
         const href = tag.attributes.href?.value;
         const rel = tag.attributes.rel?.value ?? 'alternate';
-        if (href && (rel === 'alternate' || (rel === 'self' && !entry.link))) entry.link = href;
+        if (href && (rel === 'alternate' || (rel === 'self' && !entry.link))) entry.link = linkUrl(href, base);
       }
       if (['title', 'description', 'summary', 'pubDate', 'date', 'published', 'updated', 'sent', 'link'].includes(name)) {
         capture = { target: entry, name, level, text: '' };
@@ -86,11 +89,12 @@ export function parseFeed(xml, format, endpoint) {
   xmlParser.on('text', collect);
   xmlParser.on('cdata', collect);
   xmlParser.on('closetag', () => {
-    if (capture && names.length === capture.level) {
-      if (capture.text.trim()) capture.target[capture.name] = capture.text;
+    if (capture && elements.length === capture.level) {
+      if (capture.text.trim()) capture.target[capture.name] = capture.name === 'link' ?
+        linkUrl(capture.text, elements.at(-1).base) : capture.text;
       capture = undefined;
     }
-    if (entry && names.length === depth) {
+    if (entry && elements.length === depth) {
       if (rows.length >= 10000) throw new Error('Feed entry limit exceeded');
       const explicitTime = [entry.published, entry.pubDate, entry.date, entry.sent].map(value => sourceTime(value)).find(Boolean);
       const updatedTime = sourceTime(entry.updated);
@@ -99,11 +103,11 @@ export function parseFeed(xml, format, endpoint) {
         summary: cleanText(entry.description || entry.summary),
         published: explicitTime ?? updatedTime,
         timeKind: explicitTime ? 'published' : updatedTime ? 'updated' : null,
-        link: linkUrl(entry.link, endpoint)
+        link: entry.link ?? null
       });
       entry = undefined;
     }
-    names.pop();
+    elements.pop();
   });
   xmlParser.write(xml).close();
   if (!root) throw new Error('Feed did not contain a document');
