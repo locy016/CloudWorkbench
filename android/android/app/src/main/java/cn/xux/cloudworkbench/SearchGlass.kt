@@ -59,14 +59,18 @@ internal fun Modifier.captureForReport(backdrop: SearchBackdrop, active: Boolean
             drawLayer(backdrop.layer)
         }
 
-@Composable internal fun ReportGlass(backdrop: SearchBackdrop, modifier: Modifier) {
+@Composable internal fun SampledScene(backdrop: SearchBackdrop, modifier: Modifier) {
     var origin by remember { mutableStateOf(Offset.Zero) }
-    Box(modifier.onGloballyPositioned { origin = it.localToScreen(Offset.Zero) }) {
-        Canvas(Modifier.matchParentSize().blur(20.dp)) {
-            val delta = backdrop.origin - origin
-            translate(delta.x, delta.y) { drawLayer(backdrop.layer) }
-        }
-        val wash = Brush.linearGradient(listOf(Color(0xD4F5FAFF), Color(0xA9E5F4FF), Color(0xC0D7E8FB)))
+    Canvas(modifier.onGloballyPositioned { origin = it.localToScreen(Offset.Zero) }) {
+        val delta = backdrop.origin - origin
+        translate(delta.x, delta.y) { drawLayer(backdrop.layer) }
+    }
+}
+
+@Composable internal fun ReportGlass(backdrop: SearchBackdrop, modifier: Modifier) {
+    Box(modifier) {
+        SampledScene(backdrop, Modifier.matchParentSize().blur(16.dp))
+        val wash = Brush.linearGradient(listOf(Color(0xBFEFFDFF), Color(0x94E4F1FF), Color(0xB4DBE9FF)))
         Box(Modifier.matchParentSize().background(wash))
     }
 }

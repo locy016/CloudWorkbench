@@ -76,6 +76,7 @@ import org.json.JSONObject
     val focus = LocalFocusManager.current
     val backdrop = rememberSearchBackdrop()
     val reportBackdrop = rememberSearchBackdrop()
+    val referenceBackdrop = rememberSearchBackdrop()
     LaunchedEffect(online) { if (online) search.watchTopics() }
     fun submit(follow: Boolean, question: String = query) {
         focus.clearFocus()
@@ -91,7 +92,7 @@ import org.json.JSONObject
     var editing by remember { mutableStateOf(false) }
     val focusGlow by animateColorAsState(if (editing) Accent.copy(alpha=.60f) else Color.White.copy(alpha=.42f),
         tween(160), label = "输入焦点")
-    BoxWithConstraints(Modifier.fillMaxSize().blur(stageBlur).captureForReport(reportBackdrop, reportOpen)) {
+    BoxWithConstraints(Modifier.fillMaxSize().blur(stageBlur).captureForReport(reportBackdrop, covered)) {
         SearchSky(backdrop, Modifier.matchParentSize())
         val inset = if (maxWidth < 420.dp) 12.dp else 24.dp
         val compact = maxHeight < 430.dp
@@ -160,7 +161,7 @@ import org.json.JSONObject
         }
     }
     ReadingWindow(job.takeIf { reportOpen }, "搜索结果", "关闭结果", source != null, { reportOpen = false },
-        reportBackdrop, scrollKey = id) { snapshot ->
+        reportBackdrop, scrollKey = id, capture = referenceBackdrop.takeIf { source != null }) { snapshot ->
         val question = snapshot.optString("question")
         val report = snapshot.optJSONObject("result")
         if (snapshot.optString("state") == "done" && report != null) {
@@ -170,7 +171,8 @@ import org.json.JSONObject
             SearchProcess(snapshot, online, search.cancelPending, search.notice, search::cancel)
         }
     }
-    ReadingWindow(topicDetail, "热点选题", "关闭话题", source != null, { topicDetail = null }) { raw ->
+    ReadingWindow(topicDetail, "热点选题", "关闭话题", source != null, { topicDetail = null },
+        frost = reportBackdrop, capture = referenceBackdrop.takeIf { source != null }) { raw ->
         val item = remember(raw) { JSONObject(raw) }
         Text(item.getString("category") + "   ·   " + item.getString("date"), color = Accent)
         DeskHeading(item.getString("headline"))
@@ -181,11 +183,12 @@ import org.json.JSONObject
         TextButton({ submit(false, item.getString("hint")) }, enabled = online && !active) { Text(item.getString("hint")) }
         TextButton({ sourceJobId = null; source = raw }) { Text("查看来源  ·  " + item.getString("url").toUri().host.orEmpty()) }
     }
-    SourceDetail(source, sourceJobId, newsFeed, online) { source = null }
+    SourceDetail(source, sourceJobId, newsFeed, online, referenceBackdrop) { source = null }
 }
 
 @Composable private fun <T : Any> ReadingWindow(item: T?, label: String, dismissLabel: String, covered: Boolean,
-    dismiss: () -> Unit, frost: SearchBackdrop? = null, scrollKey: String? = null, content: @Composable ColumnScope.(T) -> Unit) {
+    dismiss: () -> Unit, frost: SearchBackdrop? = null, scrollKey: String? = null,
+    capture: SearchBackdrop? = null, content: @Composable ColumnScope.(T) -> Unit) {
     var previous by remember { mutableStateOf<T?>(null) }
     val motion = remember { Animatable(0f) }
     SideEffect { if (item != null) previous = item }
@@ -203,7 +206,9 @@ import org.json.JSONObject
             window?.setDimAmount(0f)
             onDispose { }
         }
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val frame = if (capture == null) Modifier else Modifier.captureForReport(capture, true)
+        BoxWithConstraints(Modifier.fillMaxSize().then(frame), contentAlignment = Alignment.Center) {
+            if (capture != null && frost != null) SampledScene(frost, Modifier.matchParentSize())
             Box(Modifier.matchParentSize().graphicsLayer { alpha = motion.value }
                 .background(Color(0x24203E70)).pointerInput(dismiss) { detectTapGestures { dismiss() } })
             Surface(Modifier.padding(16.dp).widthIn(max = 810.dp).fillMaxWidth().heightIn(max = maxHeight * .86f)
@@ -309,9 +314,10 @@ import org.json.JSONObject
     }
 }
 
-@Composable private fun SourceDetail(raw: String?, jobId: String?, feed: NewsFeed, online: Boolean, close: () -> Unit) {
+@Composable private fun SourceDetail(raw: String?, jobId: String?, feed: NewsFeed, online: Boolean, backdrop: SearchBackdrop, close: () -> Unit) {
     var readerOpen by rememberSaveable(raw) { mutableStateOf(false) }
-    ReadingWindow(raw, "引用来源", "关闭来源", readerOpen, close) { value ->
+    val readerBackdrop = rememberSearchBackdrop()
+    ReadingWindow(raw, "引用来源", "关闭来源", readerOpen, close, frost = backdrop, capture = readerBackdrop.takeIf { readerOpen }) { value ->
         val item = remember(value) { JSONObject(value) }
         DeskHeading(item.getString("title"))
         val matched = item.optString("status") == "matched"
@@ -344,7 +350,7 @@ import org.json.JSONObject
                 address, null, address)
         }
         NewsArticleReader(article, feed, online, initialOriginal = true,
-            citation = SearchArticleRef(article.link!!, jobId)) { readerOpen = false }
+            citation = SearchArticleRef(article.link!!, jobId), glass = readerBackdrop) { readerOpen = false }
     }
 
 }

@@ -9,6 +9,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -22,7 +24,7 @@ internal data class NewsArticleBody(val blocks: List<NewsBodyBlock>, val truncat
 
 @Composable
 internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: Boolean, initialOriginal: Boolean,
-    citation: SearchArticleRef? = null, onClose: () -> Unit) {
+    citation: SearchArticleRef? = null, glass: SearchBackdrop? = null, onClose: () -> Unit) {
     val id = article.readerId
     var body by remember(article) { mutableStateOf(feed.cachedArticle(id)) }
     var error by remember(article) { mutableStateOf<String?>(null) }
@@ -83,9 +85,13 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val panel = if (citation == null) Modifier.fillMaxSize() else
                 Modifier.padding(12.dp).widthIn(max = 850.dp).fillMaxWidth().fillMaxHeight(.91f)
-            Surface(panel.testTag("newsReader"), color = MaterialTheme.colorScheme.surface,
+            Surface(panel.testTag("newsReader"),
+                color = if (glass == null) MaterialTheme.colorScheme.surface else Color.Transparent,
+                contentColor = if (glass == null) MaterialTheme.colorScheme.onSurface else Ink,
+                border = if (glass == null) null else BorderStroke(1.dp, Color(0xDDF2FAFF)),
                 shape = if (citation == null) androidx.compose.ui.graphics.RectangleShape
                     else androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                if (glass != null) ReportGlass(glass, Modifier.fillMaxSize())
                 Column {
                     Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (citation == null) "返回资讯" else "返回引用来源") }
