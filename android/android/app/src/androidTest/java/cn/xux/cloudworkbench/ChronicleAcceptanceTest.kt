@@ -336,10 +336,19 @@ class ChronicleAcceptanceTest {
         for (topic in listOf("关键人物", "大模型", "地缘局势")) {
             compose.onNodeWithText(topic).performScrollTo().performClick()
             compose.onNodeWithText("查看全部 ", substring = true).performScrollTo().assertIsDisplayed()
-            if (topic == "大模型") {
-                compose.onAllNodes(hasText("仓库", substring = true))[2].performScrollTo().assertIsDisplayed()
-            }
+            val panel = compose.onNodeWithTag("dailyPanel")
+            panel.performScrollTo()
+            assertTrue(panel.getUnclippedBoundsInRoot().bottom <=
+                compose.onNodeWithText("战后世界分期").getUnclippedBoundsInRoot().top)
             capture("daily-" + when (topic) { "大模型" -> "models"; "关键人物" -> "people"; else -> "world" })
+            compose.onNodeWithText("查看全部 ", substring = true).performClick()
+            compose.onNodeWithText("$topic · 全部动态").assertIsDisplayed()
+            if (topic == "大模型") {
+                compose.onAllNodes(hasText("仓库", substring = true) and hasAnyAncestor(isDialog()))
+                    .onFirst().performScrollTo().assertIsDisplayed()
+                capture("daily-archive")
+            }
+            compose.onNodeWithContentDescription("关闭").performClick()
         }
         compose.onNodeWithText("时事专题").performScrollTo().assertIsDisplayed()
         capture("recent-index")

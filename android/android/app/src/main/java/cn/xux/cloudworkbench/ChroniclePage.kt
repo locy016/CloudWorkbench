@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
                 if (regional) region.periodBasis else if (slice != null) "${era.name} · ${slice.dates}" else era.dates,
                 if (regional) region.scope else slice?.context ?: era.summary, if (regional) "选择区域" else "选择阶段",
                 if (regional) null else eraIndex, onStep = { eraIndex += it; lens = null; sliceStart = 0 }, select = { picking = true })
+            if (isPostwar && lens == null && (slice == null || slice == postwarPeriods.last())) ChronicleDailyPanel()
             if (isPostwar) PostwarPeriodPanel(slice) { sliceStart = it?.start ?: 0 }
             if (isPostwar && slice == null) {
                 Text("从区域时间轴阅读", color = Ink, style = MaterialTheme.typography.titleMedium)
@@ -99,7 +100,6 @@ import androidx.compose.ui.unit.sp
             }
             if (isPostwar && slice == null) {
                 if (lens == null || lens == HistoryLens.Technology) TechnologyPanel { trailTitle = it.title }
-                if (lens == null) ChronicleDailyPanel()
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -158,7 +158,6 @@ import androidx.compose.ui.unit.sp
                     }
                 }
             }
-            if (slice == postwarPeriods.last() && lens == null) ChronicleDailyPanel()
         }
     }
     if (picking && regional) HistoryDialog("选择区域", { picking = false }, maxWidth = 460.dp) {
