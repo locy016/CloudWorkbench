@@ -1,7 +1,13 @@
 package cn.xux.cloudworkbench
 
-import android.content.Intent
 import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -42,6 +48,7 @@ import org.json.JSONObject
     var detailQuestion by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
+    var original by rememberSaveable { mutableStateOf("") }
     var progress by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -92,6 +99,7 @@ import org.json.JSONObject
     }
     val md = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { save(it, false) }
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { save(it, true) }
+    if (original.isNotEmpty()) OriginalSource(original) { original = "" }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(12.dp))
         Text("智能搜索平台", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -134,6 +142,8 @@ import org.json.JSONObject
             if (draft.trim() != question) Text(question, style = MaterialTheme.typography.bodySmall)
             if (filtering) OutlinedTextField(filter, { filter = it }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(), placeholder = { Text("筛选日期、事实或维度") })
+            val missing = result.optJSONArray("missing")
+            if (missing != null && missing.length() > 0) Text("待补齐出处 · " + (0 until missing.length()).joinToString("、") { missing.getString(it) }, style = MaterialTheme.typography.bodySmall, color = Muted)
             if (rows.isEmpty()) Text("没有匹配的结果")
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(rows) { row ->
@@ -167,7 +177,7 @@ import org.json.JSONObject
                                 cells.forEach { cell ->
                                     if (kind == "comparison") Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
                                     cell.getJSONArray("sources").objects().forEach { source ->
-                                        SourcePassage(source) { message = it }
+                                        SourcePassage(source) { original = it }
                                     }
                                 }
                                 OutlinedTextField(follow, { follow = it.take(200) }, singleLine = true,
@@ -182,7 +192,7 @@ import org.json.JSONObject
                                         for (cell in item.getJSONArray("cells").objects()) {
                                             Text(cell.getString("text"))
                                             for (source in cell.getJSONArray("sources").objects()) {
-                                                SourcePassage(source) { message = it }
+                                                SourcePassage(source) { original = it }
                                             }
                                         }
                                     }
@@ -198,11 +208,38 @@ import org.json.JSONObject
 }
 
 
-@Composable private fun SourcePassage(source: JSONObject, error: (String) -> Unit) {
-    val context = LocalContext.current
+@Composable private fun SourcePassage(source: JSONObject, open: (String) -> Unit) {
     Text(source.getString("quote"), style = MaterialTheme.typography.bodyMedium)
-    TextButton(onClick = {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.getString("url")))) }
-            .onFailure { error("无法打开原文") }
-    }) { Text("${source.getString("host")} · ${source.getString("title")} ↗") }
+    TextButton(onClick = { open(source.getString("url")) }) {
+        Text("${source.getString("host")} · ${source.getString("title")} ↗")
+    }
+}
+
+@Composable private fun OriginalSource(url: String, close: () -> Unit) {
+    var failure by remember(url) { mutableStateOf("") }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = close) { Text("返回搜索结果") }
+                    Text(android.net.Uri.parse(url).host.orEmpty(), color = Muted)
+                }
+                if (failure.isNotBlank()) Text(failure, Modifier.padding(12.dp))
+                AndroidView(factory = { context ->
+                    WebView(context).apply {
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                                request.url.scheme !in setOf("https", "http")
+                            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                if (request.isForMainFrame) failure = "原网站未能加载 · ${error.description}"
+                            }
+                        }
+                        loadUrl(url)
+                    }
+                }, modifier = Modifier.fillMaxSize(), onRelease = { it.stopLoading(); it.destroy() })
+            }
+        }
+    }
 }
