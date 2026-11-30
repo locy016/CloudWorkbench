@@ -189,15 +189,13 @@ import org.json.JSONObject
                                 val caption = if (node.type != "step" && subject.isNotBlank() && node.row!!.getJSONArray("cells").length() > 1)
                                     "$label · $subject" else label
                                 Text(node.title.ifBlank { caption }, color = Accent, style = MaterialTheme.typography.labelLarge)
-                                if (cells.size == 1 || node.type == "step") {
-                                    Text(cells.first().getString("text"))
-                                } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    cells.forEach { cell ->
-                                        Column(Modifier.weight(1f)) {
-                                            val subject = cell.optString("subject")
-                                            if (subject.isNotBlank()) Text(subject, fontWeight = FontWeight.Bold)
-                                            Text(cell.getString("text"))
-                                        }
+                                when (node.type) {
+                                    "step" -> Text(cells.first().getString("text"))
+                                    "sources" -> Unit
+                                    else -> cells.forEach { cell ->
+                                        val name = cell.optString("subject")
+                                        if (cells.size > 1 && name.isNotBlank()) Text(name, fontWeight = FontWeight.Bold)
+                                        Text(cell.getString("text"))
                                     }
                                 }
                                 val count = cells.flatMap { it.getJSONArray("sources").objects() }.distinctBy { it.getString("url") }.size
@@ -206,10 +204,9 @@ import org.json.JSONObject
                             }
                             if (open || node.type == "sources") {
                                 cells.forEach { cell ->
-                                    if (cells.size > 1) {
-                                        Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
-                                        if (node.type == "step") Text(cell.getString("text"))
-                                    }
+                                    val distinctSubjects = cells.map { it.optString("subject") }.distinct().size > 1
+                                    if (distinctSubjects) Text(cell.optString("subject"), fontWeight = FontWeight.Bold)
+                                    if (node.type == "sources" || (node.type == "step" && cells.size > 1)) Text(cell.getString("text"))
                                     cell.getJSONArray("sources").objects().forEach { source ->
                                         SourcePassage(source, openSource)
                                     }

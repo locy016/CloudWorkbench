@@ -59,11 +59,11 @@ internal fun SearchNode.visibleChildren(choices: Map<String, String>): List<Sear
 
 @Composable internal fun SearchLayout(
     node: SearchNode, choices: Map<String, String>, choose: (String, String) -> Unit,
-    leaf: @Composable (SearchNode) -> Unit
+    showHeading: Boolean = true, leaf: @Composable (SearchNode) -> Unit
 ) {
     if (node.row != null) { leaf(node); return }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (node.title.isNotBlank()) Text(node.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (showHeading && node.title.isNotBlank()) Text(node.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         when (node.type) {
             "bars" -> {
                 val maximum = node.value.coerceAtLeast(0.000001)
@@ -81,16 +81,16 @@ internal fun SearchNode.visibleChildren(choices: Map<String, String>): List<Sear
                             label = { Text(child.caption) })
                     }
                 }
-                SearchLayout(selected, choices, choose, leaf)
+                SearchLayout(selected, choices, choose, showHeading = false, leaf = leaf)
             }
             "beside" -> BoxWithConstraints(Modifier.fillMaxWidth()) {
                 if (maxWidth >= (node.children.size * 155).dp) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        node.children.forEach { Box(Modifier.weight(1f)) { SearchLayout(it, choices, choose, leaf) } }
+                        node.children.forEach { Box(Modifier.weight(1f)) { SearchLayout(it, choices, choose, leaf = leaf) } }
                     }
-                } else Column { node.children.forEach { SearchLayout(it, choices, choose, leaf) } }
+                } else Column { node.children.forEach { SearchLayout(it, choices, choose, leaf = leaf) } }
             }
-            else -> node.children.forEach { SearchLayout(it, choices, choose, leaf) }
+            else -> node.children.forEach { SearchLayout(it, choices, choose, leaf = leaf) }
         }
     }
 }
