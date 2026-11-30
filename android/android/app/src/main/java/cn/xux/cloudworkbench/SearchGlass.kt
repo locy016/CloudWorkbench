@@ -3,10 +3,7 @@ package cn.xux.cloudworkbench
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -46,14 +42,6 @@ internal class SearchBackdrop(val layer: GraphicsLayer) {
     return remember(layer) { SearchBackdrop(layer) }
 }
 
-@Composable internal fun SearchSky(backdrop: SearchBackdrop, modifier: Modifier) {
-    Image(painterResource(R.drawable.search_optics), null, contentScale = ContentScale.Crop,
-        modifier = modifier.onGloballyPositioned { backdrop.origin = it.positionInRoot() }.drawWithContent {
-            backdrop.layer.record { this@drawWithContent.drawContent() }
-            drawLayer(backdrop.layer)
-        })
-}
-
 @Composable internal fun FrostedPane(backdrop: SearchBackdrop, modifier: Modifier = Modifier,
     content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(23.dp)
@@ -67,8 +55,8 @@ internal class SearchBackdrop(val layer: GraphicsLayer) {
             translate(delta.x, delta.y) { drawLayer(backdrop.layer) }
         }
         Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
-            Color.White.copy(alpha = .54f), Color(0xFFF0F9FF).copy(alpha = .31f)))))
-        content()
+            Color(0xFF153054).copy(alpha = .53f), Color(0xFF1E4777).copy(alpha = .48f)))))
+        CompositionLocalProvider(LocalContentColor provides Color.White) { content() }
     }
 }
 

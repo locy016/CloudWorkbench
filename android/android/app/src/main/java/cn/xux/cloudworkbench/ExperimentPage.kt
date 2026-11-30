@@ -133,17 +133,20 @@ import java.util.Locale
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextField(value = query, onValueChange = { draft = it.take(1500) }, readOnly = active,
                         modifier = Modifier.weight(1f).testTag("searchQuery").onFocusChanged { editing = it.isFocused },
-                        leadingIcon = if (showSearchIcon) ({ Icon(Icons.Outlined.Search, null, tint = Accent) }) else null,
-                        placeholder = { Text("输入搜索问题", maxLines = 1) }, maxLines = if (compact) 1 else 2,
+                        leadingIcon = if (showSearchIcon) ({ Icon(Icons.Outlined.Search, null, tint = Color(0xFFD5F2FF)) }) else null,
+                        placeholder = { Text("输入搜索问题", maxLines = 1, color = Color(0xFFDAE9FA)) }, maxLines = if (compact) 1 else 2,
                         trailingIcon = if (!active && query.isNotEmpty()) ({
                             IconButton({ draft = "" }) { Icon(Icons.Outlined.Close, "清空输入", Modifier.size(18.dp)) }
                         }) else null,
                         colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent, cursorColor = Accent))
-                    if (state == "done" && !draft.isNullOrBlank()) TextButton({ submit(true) }, enabled = online) { Text("追问") }
+                            unfocusedContainerColor = Color.Transparent, focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                            focusedTrailingIconColor = Color.White, unfocusedTrailingIconColor = Color(0xFFDBEBFF), focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent, cursorColor = Color.White))
+                    if (state == "done" && !draft.isNullOrBlank()) TextButton({ submit(true) }, enabled = online, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("追问") }
                     Button(onClick = { if (active) search.cancel() else submit(false) },
                         enabled = if (active) !search.cancelPending else online && query.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(disabledContainerColor = Color(0x554B82BD),
+                            disabledContentColor = Color(0xFFB9D2EA)),
                         shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
                         AnimatedContent(active, transitionSpec = {
                             (fadeIn(tween(160)) + slideInVertically { it/3 }) togetherWith fadeOut(tween(100))
@@ -198,26 +201,26 @@ import java.util.Locale
     selected: String?, modifier: Modifier, onOpen: (JSONObject) -> Unit) {
     Column(modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("热点选题", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("热点选题", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
             val time = if (generated > 0L) SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(generated)) else ""
             Text(if (!online) "离线" else if (status == "refreshing") "更新中" else if (status == "unavailable") "更新暂不可用"
-                else if (time.isNotBlank()) "$time 更新" else "", style = MaterialTheme.typography.labelSmall, color = Ink)
+                else if (time.isNotBlank()) "$time 更新" else "", style = MaterialTheme.typography.labelSmall, color = Color.White)
         }
         if (topics.isEmpty()) Text(if (!online) "连接后可获取话题" else if (status == "unavailable") "暂未取得可核验的话题"
-            else "正在整理近期新闻…", Modifier.padding(vertical = 8.dp), color = Ink)
+            else "正在整理近期新闻…", Modifier.padding(vertical = 8.dp), color = Color.White)
         else LazyColumn {
             items(topics, key = { it.getString("url") }) { item ->
                 val selectedTint by animateColorAsState(if (item.optString("url") == selected)
-                    Color.White.copy(alpha=.34f) else Color.Transparent, label="选题高亮")
+                    Color.White.copy(alpha=.18f) else Color.Transparent, label="选题高亮")
                 Row(Modifier.animateItem().fillMaxWidth().heightIn(min = 48.dp)
                     .background(selectedTint, RoundedCornerShape(10.dp)).clickable { onOpen(item) }
                     .padding(horizontal=6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(6.dp).background(if (item.optString("url") == selected) Accent else Color(0xFF84ABDD), CircleShape))
+                    Box(Modifier.size(6.dp).background(if (item.optString("url") == selected) Color(0xFF7AD6FF) else Color(0xFF84ABDD), CircleShape))
                     Text(item.getString("headline"), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Medium, color = Ink)
-                    Text(item.getString("category"), style = MaterialTheme.typography.labelSmall, color = Ink)
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Accent)
+                        fontWeight = FontWeight.Medium, color = Color.White)
+                    Text(item.getString("category"), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Color(0xFFAEDBFF))
                 }
             }
         }
