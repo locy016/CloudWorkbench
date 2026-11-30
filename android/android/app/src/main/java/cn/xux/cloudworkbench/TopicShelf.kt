@@ -80,59 +80,61 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
                     else "正在整理近期新闻…", Modifier.padding(vertical = 12.dp), color = secondary)
                 return@Column
             }
-            val pager = rememberPagerState { topics.size }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val width = when {
-                    topics.size == 1 -> maxWidth
-                    maxWidth >= 780.dp -> maxWidth * .235f
-                    maxWidth >= 520.dp -> maxWidth * .30f
-                    else -> maxWidth * .55f
-                }
-                HorizontalPager(pager, pageSize = PageSize.Fixed(width), pageSpacing = 8.dp,
-                    key = { urls[it] }, modifier = Modifier.fillMaxWidth()) { index ->
-                    val topic = topics[index]
-                    val interaction = remember { MutableInteractionSource() }
-                    val pressed by interaction.collectIsPressedAsState()
-                    val scale by animateFloatAsState(if (pressed) .965f else 1f, spring(), label = "选题按压")
-                    Column(Modifier.fillMaxWidth().graphicsLayer {
-                        val reveal = ((enter.value - .09f * index.coerceAtMost(3)) / .73f).coerceIn(0f, 1f)
-                        alpha = reveal
-                        translationY = (1f - reveal) * 15.dp.toPx()
-                        scaleX = scale
-                        scaleY = scale
-                    }.clickable(interactionSource = interaction, indication = null) { onOpen(topic) }
-                        .drawBehind {
-                            drawLine(Color(0x447CB2D0), Offset(size.width, 12.dp.toPx()),
-                                Offset(size.width, size.height - 8.dp.toPx()), 1.dp.toPx())
-                        }.padding(top = if (compact) 3.dp else 5.dp, end = 8.dp, bottom = 3.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(Modifier.size(5.dp).background(ice, CircleShape))
-                            Text(topic.getString("category"), color = ice, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(topic.getString("url").toUri().host.orEmpty().removePrefix("www."),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary,
-                                fontSize = 10.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace)
+            key(urls) {
+                val pager = rememberPagerState { topics.size }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val width = when {
+                        topics.size == 1 -> maxWidth
+                        maxWidth >= 780.dp -> maxWidth * .235f
+                        maxWidth >= 520.dp -> maxWidth * .30f
+                        else -> maxWidth * .55f
+                    }
+                    HorizontalPager(pager, pageSize = PageSize.Fixed(width), pageSpacing = 8.dp,
+                        key = { urls[it] }, modifier = Modifier.fillMaxWidth()) { index ->
+                        val topic = topics[index]
+                        val interaction = remember { MutableInteractionSource() }
+                        val pressed by interaction.collectIsPressedAsState()
+                        val scale by animateFloatAsState(if (pressed) .965f else 1f, spring(), label = "选题按压")
+                        Column(Modifier.fillMaxWidth().graphicsLayer {
+                            val reveal = ((enter.value - .09f * index.coerceAtMost(3)) / .73f).coerceIn(0f, 1f)
+                            alpha = reveal
+                            translationY = (1f - reveal) * 15.dp.toPx()
+                            scaleX = scale
+                            scaleY = scale
+                        }.clickable(interactionSource = interaction, indication = null) { onOpen(topic) }
+                            .drawBehind {
+                                drawLine(Color(0x447CB2D0), Offset(size.width, 12.dp.toPx()),
+                                    Offset(size.width, size.height - 8.dp.toPx()), 1.dp.toPx())
+                            }.padding(top = if (compact) 3.dp else 5.dp, end = 8.dp, bottom = 3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(5.dp).background(ice, CircleShape))
+                                Text(topic.getString("category"), color = ice, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(topic.getString("url").toUri().host.orEmpty().removePrefix("www."),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary,
+                                    fontSize = 10.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace)
+                            }
+                            Spacer(Modifier.height(if (compact) 1.dp else 3.dp))
+                            Text(topic.getString("headline"), style = glyphGlow, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                fontSize = if (compact) 14.sp else 15.sp, lineHeight = if (compact) 18.sp else 20.sp,
+                                fontWeight = FontWeight.Medium, color = Color.White)
                         }
-                        Spacer(Modifier.height(if (compact) 1.dp else 3.dp))
-                        Text(topic.getString("headline"), style = glyphGlow, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            fontSize = if (compact) 14.sp else 15.sp, lineHeight = if (compact) 18.sp else 20.sp,
-                            fontWeight = FontWeight.Medium, color = Color.White)
                     }
                 }
-            }
-            if (topics.size > 1) Canvas(Modifier.padding(top = if (compact) 0.dp else 2.dp)
-                .width(56.dp).height(3.dp)) {
-                // Measure the last visible viewport rather than the last story on wide screens.
-                val info = pager.layoutInfo
-                val stride = info.pageSize + info.pageSpacing
-                if (stride > 0) {
-                    val total = stride * topics.size - info.pageSpacing
-                    val viewport = info.viewportSize.width
-                    val range = (total - viewport).coerceAtLeast(1)
-                    val thumb = size.width * (viewport.toFloat() / total).coerceAtMost(1f)
-                    val left = ((pager.currentPage + pager.currentPageOffsetFraction) * stride / range)
-                        .coerceIn(0f, 1f) * (size.width - thumb)
-                    drawRoundRect(Color(0x447DA6C9))
-                    drawRoundRect(ice, Offset(left, 0f), androidx.compose.ui.geometry.Size(thumb, size.height))
+                if (topics.size > 1) Canvas(Modifier.padding(top = if (compact) 0.dp else 2.dp)
+                    .width(56.dp).height(3.dp)) {
+                    // Measure the last visible viewport rather than the last story on wide screens.
+                    val info = pager.layoutInfo
+                    val stride = info.pageSize + info.pageSpacing
+                    if (stride > 0) {
+                        val total = stride * topics.size - info.pageSpacing
+                        val viewport = info.viewportSize.width
+                        val range = (total - viewport).coerceAtLeast(1)
+                        val thumb = size.width * (viewport.toFloat() / total).coerceAtMost(1f)
+                        val left = ((pager.currentPage + pager.currentPageOffsetFraction) * stride / range)
+                            .coerceIn(0f, 1f) * (size.width - thumb)
+                        drawRoundRect(Color(0x447DA6C9))
+                        drawRoundRect(ice, Offset(left, 0f), androidx.compose.ui.geometry.Size(thumb, size.height))
+                    }
                 }
             }
         }

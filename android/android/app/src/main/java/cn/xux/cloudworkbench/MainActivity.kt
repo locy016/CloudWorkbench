@@ -138,7 +138,8 @@ class MainActivity : ComponentActivity() {
         if (vm.serverDataConnected && searchJobId != null) vm.search.observe(searchJobId)
     }
     val experimentsVisible = vm.tab == WorkbenchPage.Experiments
-    BackHandler(enabled = experimentsVisible && searchPageOpen && !menuOpen) { searchPageOpen = false }
+    val immersiveSearch = experimentsVisible && searchPageOpen
+    BackHandler(enabled = immersiveSearch && !menuOpen) { searchPageOpen = false }
     val browserVisible = vm.tab == WorkbenchPage.Browse
     val pageState = rememberSaveableStateHolder()
     LaunchedEffect(browserVisible) { if (browserVisible) browserOpened = true }
@@ -151,7 +152,7 @@ class MainActivity : ComponentActivity() {
             }
             CompositionLocalProvider(LocalPagePadding provides pagePadding) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (!keyboardOpen && !browserVisible && !experimentsVisible) {
+                    if (!keyboardOpen && !browserVisible && !immersiveSearch) {
                         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = pagePadding).heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             menuButton?.invoke()
@@ -165,7 +166,7 @@ class MainActivity : ComponentActivity() {
                         }
                         HorizontalDivider(color = Outline)
                     }
-                    if ((vm.connecting || vm.reconnecting) && vm.tab != WorkbenchPage.Cloud && !experimentsVisible) {
+                    if ((vm.connecting || vm.reconnecting) && vm.tab != WorkbenchPage.Cloud && !immersiveSearch) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                     }
                     vm.error?.let { message ->
@@ -185,7 +186,7 @@ class MainActivity : ComponentActivity() {
                             }
                             Box(browserLayout) { BrowserPage(vm, visible = browserVisible, menuButton = menuButton.takeIf { browserVisible }) }
                         }
-                        if (!browserVisible) Box(if (experimentsVisible) Modifier.fillMaxSize() else Modifier.widthIn(max = 1120.dp).fillMaxSize()) {
+                        if (!browserVisible) Box(if (immersiveSearch) Modifier.fillMaxSize() else Modifier.widthIn(max = 1120.dp).fillMaxSize()) {
                             when (vm.tab) {
                                 WorkbenchPage.Cloud -> Dashboard(vm)
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
@@ -194,7 +195,7 @@ class MainActivity : ComponentActivity() {
                                     pageState.SaveableStateProvider("experiment-search") {
                                         ExperimentPage(vm.search, vm.newsFeed, vm.serverDataConnected) { menuOpen = true }
                                     }
-                                } else ExperimentsIndex(openMenu = { menuOpen = true }, openSearch = { searchPageOpen = true })
+                                } else ExperimentsIndex { searchPageOpen = true }
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
                                 WorkbenchPage.Browse -> Unit
                             }
