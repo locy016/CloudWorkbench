@@ -8,6 +8,7 @@ import { Releases } from './releases.mjs';
 import { Events } from './events.mjs';
 import { mobileSessionAuthorizer, readMobileKey } from './mobile-session.mjs';
 import { newsSourceCatalog } from './news-sources.mjs';
+import { modelSearchPlan } from './search-planner.mjs';
 import { newsTranslation } from './news-translation.mjs';
 import { buildStatus } from './build-status.mjs';
 import { buildRequests, readActionsToken } from './build-requests.mjs';
@@ -42,7 +43,7 @@ try {
 catch (error) {
   if (error.code !== 'ENOENT') console.error('SSH mobile session key unavailable');
 }
-const newsSources = newsSourceCatalog({ configFile: join(data, 'resource-sources.json') });
+const newsSources = newsSourceCatalog({ configFile: join(data, 'resource-sources.json'), modelPlan: modelSearchPlan });
 const translations = process.env.NEWS_TRANSLATION_DIR || '/home/xux/.local/lib/cloud-workbench-translation';
 const store = new Store(data + '/workbench.db');
 const readToken = () => readActionsToken(join(data, 'github-actions.token'));

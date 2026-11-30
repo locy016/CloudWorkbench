@@ -464,9 +464,10 @@ internal class Connection(
     }
 
     override fun searchPages(query: String): Flow<JSONObject> = flow {
-        val path = Uri.Builder().path("/v1/server-data/experiments/search").appendQueryParameter("q", query).build()
+        val path = Uri.Builder().path("/v1/server-data/experiments/search").appendQueryParameter("q", query)
+            .appendQueryParameter("mode", "explore").build()
         val call = readClient.newCall(endpoint(path.toString()))
-        call.timeout().timeout(28, TimeUnit.SECONDS)
+        call.timeout().timeout(40, TimeUnit.SECONDS)
         // Each frame is a complete revision, so a slow renderer can skip superseded revisions.
         val pages = Channel<JSONObject>(Channel.CONFLATED)
         call.enqueue(object : Callback {
@@ -476,8 +477,9 @@ internal class Connection(
                     response.use {
                         if (!it.isSuccessful) throw GatewayException(it.code, "搜索失败（HTTP ${it.code}）")
                         val source = it.body?.source() ?: throw IOException("缺少搜索页面")
+                        val stream = SearchStream()
                         while (!call.isCanceled()) {
-                            val page = JSONObject(source.readUtf8LineStrict(512 * 1024))
+                            val page = stream.accept(JSONObject(source.readUtf8LineStrict(512 * 1024)))
                             pages.trySend(page)
                             if (page.getBoolean("complete")) break
                         }

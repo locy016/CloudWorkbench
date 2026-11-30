@@ -20,11 +20,11 @@ function fromRss(name, url, xml) {
     // Google RSS descriptions can contain a list of other stories and headlines.
     return [{ title: title.slice(0, 512), summary: name === 'Google 新闻' ? '' : row.summary.slice(0, 512),
       publisher: row.publisher.replace(/\s+on MSN(?:\.com)?$/i, '').slice(0, 100), link: link.href,
-      time: row.published, timeKind: row.timeKind }];
+      publisherHost: publicLink(row.publisherSite)?.hostname ?? null, time: row.published, timeKind: row.timeKind }];
   });
 }
 
-async function jsonResults(url, options) {
+export async function jsonResults(url, options) {
   const result = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(8000) });
   if (!result.ok || !result.headers.get('content-type')?.includes('json')) throw new Error('Search provider unavailable');
   const chunks = [];
@@ -44,6 +44,55 @@ function apiArticle(title, snippet, publisher, address, date, timeKind) {
   const time = sourceTime(date);
   return [{ title: text(title).slice(0, 512), summary: text(snippet).slice(0, 512),
     publisher: (text(publisher) || link.hostname).slice(0, 100), link: link.href, time, timeKind: time && timeKind }];
+}
+
+export function knowledgeEngines(plan, getXml, json = jsonResults) {
+  const wiki = (query, site) => {
+    const lang = /\p{Script=Han}/u.test(query) ? 'zh' : 'en';
+    const url = new URL('https://' + lang + '.' + site + '.org/w/api.php');
+    url.search = new URLSearchParams({ action: 'query', generator: 'search', gsrsearch: query, gsrlimit: '3',
+      prop: 'extracts|info', exintro: '1', explaintext: '1', exlimit: '3', exchars: '650',
+      inprop: 'url', variant: 'zh-cn', format: 'json', formatversion: '2' });
+    return url;
+  };
+  const result = [];
+  const headers = { Accept: 'application/json', 'User-Agent': 'CloudWorkbench/1.0 (https://github.com/locy016/CloudWorkbench)' };
+  for (const subject of plan.subjects.slice(0, 3)) {
+    const travel = plan.intent === 'travel';
+    const site = travel ? 'wikivoyage' : 'wikipedia';
+    const publisher = travel ? '维基导游' : '维基百科';
+    result.push({ name: publisher + ' · ' + subject, subject, async read() {
+      const data = await json(wiki(subject, site), { headers });
+      if (data.error) throw Error('Wiki unavailable');
+      return (data.query?.pages ?? []).sort((a, b) => a.index - b.index).flatMap(r =>
+        apiArticle(r.title, r.extract, publisher, r.fullurl, null, null).map(a => ({ ...a, kind: 'document' })));
+    } });
+  }
+  const term = plan.subjects.join(' ');
+  result.push({ name: 'Bing 网页', async read() {
+    const url = new URL('https://www.bing.com/search');
+    url.search = new URLSearchParams({ q: term, format: 'rss' });
+    return parseFeed(await getXml(url, 'rss'), 'rss', url).rows.slice(0, 10).flatMap(r =>
+      apiArticle(r.title, r.summary, publicLink(r.link)?.hostname, r.link, null, null));
+  } });
+  if (['learn', 'compare', 'explore'].includes(plan.intent)) result.push({ name: 'Crossref', async read() {
+    const url = new URL('https://api.crossref.org/works');
+    url.search = new URLSearchParams({ 'query.bibliographic': term, rows: '4', select: 'title,URL,published,abstract,publisher' });
+    const data = await json(url, { headers });
+    return data.message.items.flatMap(r => {
+      const parts = r.published?.['date-parts']?.[0];
+      const date = parts?.length === 3 ? parts.map((p, i) => String(p).padStart(i ? 2 : 4, '0')).join('-') : null;
+      return apiArticle(r.title?.[0], r.abstract, r.publisher, r.URL, date, 'published');
+    });
+  } });
+  if (plan.intent === 'media') result.push({ name: 'Wikimedia Commons', async read() {
+    const url = new URL('https://commons.wikimedia.org/w/api.php');
+    url.search = new URLSearchParams({ action: 'query', generator: 'search', gsrnamespace: '6',
+      gsrsearch: plan.queries.at(-1), gsrlimit: '6', prop: 'info', inprop: 'url', format: 'json', formatversion: '2' });
+    const data = await json(url, { headers });
+    return (data.query?.pages ?? []).flatMap(r => apiArticle(r.title, '', 'Wikimedia Commons', r.fullurl, null, null));
+  } });
+  return result;
 }
 
 export function searchEngines(getXml, env = process.env, json = jsonResults) {

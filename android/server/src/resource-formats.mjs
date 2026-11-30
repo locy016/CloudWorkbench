@@ -72,6 +72,7 @@ export function parseFeed(xml, format, endpoint) {
     }
     if (entry && level === depth + 1) {
       const name = tag.local.toLowerCase() === 'source' && !atom ? 'publisher' : tag.local;
+      if (name === 'publisher' && tag.attributes.url?.value) entry.publisherSite = linkUrl(tag.attributes.url.value, base);
       if (atom && name === 'link') {
         const href = tag.attributes.href?.value;
         const rel = tag.attributes.rel?.value ?? 'alternate';
@@ -100,6 +101,7 @@ export function parseFeed(xml, format, endpoint) {
       const updatedTime = sourceTime(entry.updated);
       rows.push({
         ...(entry.publisher ? { publisher: cleanText(entry.publisher) } : {}),
+        ...(entry.publisherSite ? { publisherSite: entry.publisherSite } : {}),
         title: cleanText(entry.title),
         summary: cleanText(entry.description || entry.summary),
         published: explicitTime ?? updatedTime,

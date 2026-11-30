@@ -6,7 +6,7 @@ import { decodeResource, feedTypes, parseFeed } from './resource-formats.mjs';
 import { aggregateNews, newsCategoryKeys } from './news-feed.mjs';
 import { newsReader } from './news-reader.mjs';
 import { eventSearch } from './event-search.mjs';
-import { searchEngines } from './search-engines.mjs';
+import { knowledgeEngines, searchEngines } from './search-engines.mjs';
 
 const defaults = new URL('./resource-sources.json', import.meta.url);
 const hostname = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i;
@@ -119,7 +119,7 @@ function getFeed(url, format) {
   });
 }
 
-export function newsSourceCatalog({ configFile, getResource = getFeed, getArticlePage, engines = searchEngines(getResource), now = Date.now } = {}) {
+export function newsSourceCatalog({ configFile, getResource = getFeed, getArticlePage, modelPlan, engines = searchEngines(getResource), now = Date.now } = {}) {
   const cache = new Map();
   const reader = newsReader({ lookup: publicLookup, getArticlePage, now });
   async function response({ url, format, cacheSeconds }) {
@@ -160,7 +160,7 @@ export function newsSourceCatalog({ configFile, getResource = getFeed, getArticl
     } catch { throw Object.assign(new Error('资讯来源配置暂不可用，请联系管理员检查配置'), { status: 503 }); }
   }
   return {
-    search: eventSearch({ sources, response, reader, engines, now }),
+    search: eventSearch({ sources, response, reader, engines, modelPlan, extraEngines: plan => knowledgeEngines(plan, getResource), now }),
     async news(parameters) {
       const catalog = await sources();
       const result = await aggregateNews([...catalog.values()], parameters, response);
