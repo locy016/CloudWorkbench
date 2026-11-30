@@ -435,17 +435,21 @@ test('a lost start reply is reconciled by client message ID without re-executing
 
 test('restart distinguishes preparation from dispatch and reconciles the persisted request', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'workbench-receipts-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'test.db');
   const first = new Store(path);
-  first.create('local-thread', 'Test');
-  first.remote('local-thread', 'remote-thread');
-  first.beginRequest('prepared-request', 'local-thread', 'initial-hash');
-  first.beginRequest('dispatched-request', 'local-thread', 'another-hash');
-  first.finishRequest('dispatched-request', 'dispatching');
-  first.close();
+  try {
+    first.create('local-thread', 'Test');
+    first.remote('local-thread', 'remote-thread');
+    first.beginRequest('prepared-request', 'local-thread', 'initial-hash');
+    first.beginRequest('dispatched-request', 'local-thread', 'another-hash');
+    first.finishRequest('dispatched-request', 'dispatching');
+  } finally {
+    first.close();
+  }
   const store = new Store(path);
   const { call, codex } = await fixture(t, { store });
+  // Node runs after hooks in registration order. Close the gateway's SQLite handle before unlinking its files.
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const read = async id => (await call('/v1/threads/local-thread/updates?requestId=' + id)).body.receipt.state;
   assert.equal(await read('prepared-request'), 'failed');
   codex.rpc = async (method, args) => {
