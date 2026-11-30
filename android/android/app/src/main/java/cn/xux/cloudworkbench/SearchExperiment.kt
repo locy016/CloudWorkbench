@@ -44,11 +44,15 @@ import org.json.JSONObject
     var encoded by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableStateOf("") }
     var follow by rememberSaveable { mutableStateOf("") }
-    var detail by rememberSaveable { mutableStateOf("") }
-    var detailQuestion by rememberSaveable { mutableStateOf("") }
+    val replies = vm.searchReplies
     var filter by rememberSaveable { mutableStateOf("") }
     var filtering by rememberSaveable { mutableStateOf(false) }
     var original by rememberSaveable { mutableStateOf("") }
+    var originalQuote by rememberSaveable { mutableStateOf("") }
+    val openSource: (JSONObject) -> Unit = { source ->
+        originalQuote = source.getString("quote")
+        original = source.getString("url")
+    }
     var progress by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -59,13 +63,14 @@ import org.json.JSONObject
             it.getString("text").contains(filter, true)
         }
     }
-    fun search(input: String, local: Boolean = false) {
+    fun search(input: String, node: String? = null) {
         if (input.isBlank() || busy) return
         focus.clearFocus()
         val submitted = input.trim().take(700)
-        detail = ""; message = ""
-        if (local) detailQuestion = follow else {
-            detailQuestion = ""; question = submitted; encoded = ""
+        val followQuestion = follow.trim()
+        message = ""
+        if (node == null) {
+            replies.clear(); question = submitted; encoded = ""
             selected = ""; filter = ""; filtering = false
         }
         progress = "正在连接检索服务"; busy = true
@@ -73,8 +78,16 @@ import org.json.JSONObject
             try {
                 vm.search(submitted).collect { event ->
                     when (event.getString("type")) {
-                        "progress" -> progress = event.getString("text")
-                        "result" -> if (local) detail = event.toString() else encoded = event.toString()
+                        "progress" -> {
+                            val count = event.optInt("count")
+                            val hosts = event.optInt("hosts")
+                            val queries = event.optInt("queries")
+                            progress = if (hosts > 0 && queries > 0) "已检索 $queries 组关键词 · $hosts 个网站 · $count 段摘录"
+                                else event.getString("text")
+                        }
+                        "result" -> if (node == null) encoded = event.toString() else {
+                            replies[node] = JSONObject().put("question", followQuestion).put("result", event)
+                        }
                         "error" -> message = event.getString("text")
                     }
                 }
@@ -99,7 +112,7 @@ import org.json.JSONObject
     }
     val md = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { save(it, false) }
     val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { save(it, true) }
-    if (original.isNotEmpty()) OriginalSource(original) { original = "" }
+    if (original.isNotEmpty()) OriginalSource(original, originalQuote) { original = "" }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(12.dp))
         Text("智能搜索平台", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
@@ -131,11 +144,7 @@ import org.json.JSONObject
                         listOf("Markdown", "PDF").forEach { format ->
                             DropdownMenuItem(text = { Text(format) }, onClick = {
                                 menu = false
-                                exportText = searchMarkdown(question, rows)
-                                val missing = result.optJSONArray("missing")
-                                if (missing != null && missing.length() > 0) {
-                                    exportText += "\n## 待补齐出处\n\n" + (0 until missing.length()).joinToString("\n") { "- " + missing.getString(it) }
-                                }
+                                exportText = searchMarkdown(question, rows, result, filter, replies)
                                 val name = question.replace(Regex("""[^\p{L}\p{N} -]"""), "").take(55).ifBlank { "搜索结果" }
                                 if (format == "PDF") pdf.launch("$name.pdf") else md.launch("$name.md")
                             })
@@ -150,7 +159,7 @@ import org.json.JSONObject
             if (missing != null && missing.length() > 0) Text("待补齐出处 · " + (0 until missing.length()).joinToString("、") { missing.getString(it) }, style = MaterialTheme.typography.bodySmall, color = Muted)
             if (rows.isEmpty()) Text("没有匹配的结果")
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(rows) { row ->
+                items(rows, key = { it.getString("label") }) { row ->
                     val label = row.getString("label")
                     val cells = row.getJSONArray("cells").objects()
                     val open = selected == label
@@ -161,7 +170,7 @@ import org.json.JSONObject
                             drawCircle(Accent, 4.dp.toPx(), Offset(x, 22.dp.toPx()))
                         }
                         Column(Modifier.weight(1f)) {
-                            Column(Modifier.fillMaxWidth().clickable(enabled = !busy || detailQuestion.isEmpty()) { selected = if (open) "" else label; follow = ""; detail = ""; detailQuestion = "" }
+                            Column(Modifier.fillMaxWidth().clickable { selected = if (open) "" else label; follow = "" }
                                 .padding(vertical = 10.dp)) {
                                 Text(label, color = Accent, style = MaterialTheme.typography.labelLarge)
                                 if (kind != "comparison") {
@@ -186,22 +195,27 @@ import org.json.JSONObject
                                         if (kind != "comparison") Text(cell.getString("text"))
                                     }
                                     cell.getJSONArray("sources").objects().forEach { source ->
-                                        SourcePassage(source) { original = it }
+                                        SourcePassage(source, openSource)
                                     }
                                 }
                                 OutlinedTextField(follow, { follow = it.take(200) }, singleLine = true,
                                     modifier = Modifier.fillMaxWidth(), placeholder = { Text("只追问这一项") },
                                     trailingIcon = { TextButton(enabled = !busy && follow.isNotBlank(), onClick = {
-                                        search("关于「${question.take(260)}」中「$label · ${cells.first().getString("text").take(140)}」，$follow", local = true)
+                                        val contextFacts = cells.joinToString("；") { cell ->
+                                            listOf(cell.optString("subject"), cell.getString("text")).filter(String::isNotBlank).joinToString("：")
+                                        }.take(240)
+                                        search("原问题「${question.take(160)}」，选中「$label」：$contextFacts。只回答此追问：$follow", label)
                                     }) { Text("追问") } })
-                                if (detail.isNotEmpty()) {
-                                    Text(detailQuestion, fontWeight = FontWeight.Bold)
-                                    for (item in JSONObject(detail).getJSONArray("rows").objects()) {
+                                replies[label]?.let { reply ->
+                                    Text(reply.getString("question"), fontWeight = FontWeight.Bold)
+                                    val detail = reply.getJSONObject("result")
+                                    for (item in detail.getJSONArray("rows").objects()) {
                                         Text(item.getString("label"), color = Accent)
                                         for (cell in item.getJSONArray("cells").objects()) {
+                                            if (cell.optString("subject").isNotBlank()) Text(cell.getString("subject"), fontWeight = FontWeight.Bold)
                                             Text(cell.getString("text"))
                                             for (source in cell.getJSONArray("sources").objects()) {
-                                                SourcePassage(source) { original = it }
+                                                SourcePassage(source, openSource)
                                             }
                                         }
                                     }
@@ -217,15 +231,21 @@ import org.json.JSONObject
 }
 
 
-@Composable private fun SourcePassage(source: JSONObject, open: (String) -> Unit) {
+@Composable private fun SourcePassage(source: JSONObject, open: (JSONObject) -> Unit) {
+    Text("检索摘录", style = MaterialTheme.typography.labelSmall, color = Muted)
     Text(source.getString("quote"), style = MaterialTheme.typography.bodyMedium)
-    TextButton(onClick = { open(source.getString("url")) }) {
+    TextButton(onClick = { open(source) }) {
         Text("${source.getString("host")} · ${source.getString("title")} ↗")
     }
 }
 
-@Composable private fun OriginalSource(url: String, close: () -> Unit) {
-    var failure by remember(url) { mutableStateOf("") }
+@Composable private fun OriginalSource(url: String, quote: String, close: () -> Unit) {
+    var status by remember(url) { mutableStateOf("正在打开原文") }
+    val needle = quote.trim().trimStart('*', '#', ' ', '·')
+    val parts = needle.split("...", "…").map { it.trim().trimStart('*', ' ') }
+        .filter { it.length >= 12 && it != needle }.sortedByDescending { it.length }
+    val candidates = (listOf(needle) + parts).filter(String::isNotBlank).distinct()
+    var fragment by remember(url) { mutableIntStateOf(0) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column {
@@ -233,16 +253,35 @@ import org.json.JSONObject
                     TextButton(onClick = close) { Text("返回搜索结果") }
                     Text(android.net.Uri.parse(url).host.orEmpty(), color = Muted)
                 }
-                if (failure.isNotBlank()) Text(failure, Modifier.padding(12.dp))
+                Text(status, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
                 AndroidView(factory = { context ->
                     WebView(context).apply {
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
+                        setFindListener { _, count, finished ->
+                            if (finished) {
+                                if (count > 0) status = if (fragment == 0) "已在网页中定位摘录" else "已在网页中定位部分摘录"
+                                else if (fragment + 1 < candidates.size) findAllAsync(candidates[++fragment])
+                                else status = "当前网页未匹配到这段摘录"
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
+                            private var failed = false
+                            override fun onPageStarted(view: WebView, pageUrl: String, favicon: android.graphics.Bitmap?) {
+                                failed = false
+                                status = "正在打开原文"
+                            }
+                            override fun onPageFinished(view: WebView, pageUrl: String) {
+                                if (!failed && candidates.isNotEmpty()) {
+                                    fragment = 0
+                                    status = "正在网页中查找摘录"
+                                    view.findAllAsync(candidates.first())
+                                }
+                            }
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                                 request.url.scheme !in setOf("https", "http")
                             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                if (request.isForMainFrame) failure = "原网站未能加载 · ${error.description}"
+                                if (request.isForMainFrame) { failed = true; status = "原网站未能加载 · ${error.description}" }
                             }
                         }
                         loadUrl(url)

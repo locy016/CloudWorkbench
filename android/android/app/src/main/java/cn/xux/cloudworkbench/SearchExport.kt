@@ -10,20 +10,47 @@ import android.text.TextPaint
 import java.io.OutputStream
 import org.json.JSONObject
 
-internal fun searchMarkdown(question: String, rows: List<JSONObject>) = buildString {
+internal fun searchMarkdown(
+    question: String, rows: List<JSONObject>, result: JSONObject, filter: String, replies: Map<String, JSONObject>
+) = buildString {
     appendLine("# $question")
+    if (filter.isNotBlank()) appendLine("\n筛选条件 · $filter")
     for (row in rows) {
-        appendLine(); appendLine("## ${row.getString("label")}")
-        for (cell in row.getJSONArray("cells").objects()) {
-            appendLine()
-            val subject = cell.optString("subject")
-            if (subject.isNotBlank()) appendLine("### $subject")
-            appendLine(cell.getString("text"))
-            for (source in cell.getJSONArray("sources").objects()) {
-                appendLine(); appendLine("> ${source.getString("quote")}")
-                appendLine("[${source.getString("title").replace("]", "\\]")}](<${source.getString("url")}>)")
+        val label = row.getString("label")
+        appendLine(); appendLine("## $label")
+        appendFacts(row)
+        replies[label]?.let { reply ->
+            appendLine(); appendLine("### 追问 · ${reply.getString("question")}")
+            val detail = reply.getJSONObject("result")
+            for (item in detail.getJSONArray("rows").objects()) {
+                appendLine(); appendLine("#### ${item.getString("label")}")
+                appendFacts(item)
             }
+            appendMissing(detail)
         }
+    }
+    appendMissing(result)
+}
+
+private fun StringBuilder.appendFacts(row: JSONObject) {
+    for (cell in row.getJSONArray("cells").objects()) {
+        appendLine()
+        val subject = cell.optString("subject")
+        if (subject.isNotBlank()) appendLine("**$subject**")
+        appendLine(cell.getString("text"))
+        for (source in cell.getJSONArray("sources").objects()) {
+            appendLine(); appendLine("> ${source.getString("quote")}")
+            val title = source.getString("title").replace("]", "\\]")
+            appendLine("[${source.getString("host")} · $title](<${source.getString("url")}>)")
+        }
+    }
+}
+
+private fun StringBuilder.appendMissing(result: JSONObject) {
+    val missing = result.optJSONArray("missing") ?: return
+    if (missing.length() > 0) {
+        appendLine(); appendLine("待补齐出处")
+        for (i in 0 until missing.length()) appendLine("- ${missing.getString(i)}")
     }
 }
 
@@ -40,9 +67,11 @@ internal fun writeSearchPdf(content: String, output: OutputStream) {
         }
         for (line in content.lineSequence()) {
             if (line.isBlank()) { y += 6; continue }
-            val heading = line.startsWith("#")
+            val subject = line.startsWith("**") && line.endsWith("**")
+            val heading = line.startsWith("#") || subject
             val link = line.startsWith("[") && line.endsWith(">)")
             val value = when {
+                subject -> line.removeSurrounding("**")
                 heading -> line.trimStart('#', ' ')
                 link -> line.substringAfter("[").substringBeforeLast("](<") + "\n" + line.substringAfterLast("](<").removeSuffix(">)")
                 else -> line.removePrefix("> ")

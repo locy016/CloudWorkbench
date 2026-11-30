@@ -890,6 +890,7 @@ class WorkbenchModel internal constructor(
         }, refresh = item.approvalId != null)
     }
     private suspend fun request(path: String, body: JSONObject? = null) = connection.request(path, body)
+    internal val searchReplies = androidx.compose.runtime.mutableStateMapOf<String, JSONObject>()
     internal fun search(query: String) = connection.search(query)
 
     suspend fun browserImage(url: String, cookie: String, agent: String): ByteArray {
