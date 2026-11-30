@@ -184,7 +184,6 @@ class MainActivity : ComponentActivity() {
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
                                 WorkbenchPage.Chronicle -> pageState.SaveableStateProvider("chronicle") { ChroniclePage() }
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
-                                WorkbenchPage.Experiments -> SearchExperiment(vm)
                                 WorkbenchPage.Browse -> Unit
                             }
                         }
@@ -276,7 +275,6 @@ class MainActivity : ComponentActivity() {
         WorkbenchPage.Cloud -> Icons.Outlined.CloudQueue
         WorkbenchPage.Sessions -> Icons.Outlined.Forum
         WorkbenchPage.Browse -> Icons.Outlined.Language
-        WorkbenchPage.Experiments -> Icons.Outlined.Science
         WorkbenchPage.Chronicle -> Icons.Outlined.AutoStories
         WorkbenchPage.Settings -> Icons.Outlined.Settings
     }

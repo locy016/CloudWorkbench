@@ -14,8 +14,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -225,7 +223,6 @@ internal interface WorkbenchConnection {
         stage(ConnectionStage.Ssh)
         connect(c)
     }
-    fun search(query: String): Flow<JSONObject> = flow { throw IOException("搜索连接不可用") }
     fun changes(): Flow<ChangeNotice> = flow {
         emit(ChangeNotice(catchUp = true))
         while (true) {
@@ -384,31 +381,6 @@ internal class Connection(
     }
 
 
-
-    override fun search(query: String): Flow<JSONObject> = callbackFlow {
-        val payload = JSONObject().put("query", query).toString().toRequestBody("application/json".toMediaType())
-        val call = client.newCall(endpoint("/v1/search").newBuilder().post(payload).build())
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { close(e) }
-            override fun onResponse(call: Call, response: Response) {
-                runCatching {
-                    response.use {
-                        if (!it.isSuccessful) throw IOException("搜索请求失败（HTTP ${it.code}）")
-                        val source = it.body?.source() ?: throw IOException("检索连接中断")
-                        while (true) {
-                            val line = source.readUtf8Line() ?: throw IOException("检索连接中断")
-                            val event = JSONObject(line)
-                            require(event.optInt("version") == 1) { "搜索协议版本不兼容" }
-                            if (event.optString("type") == "heartbeat") continue
-                            if (!trySend(event).isSuccess) break
-                            if (event.optString("type") in setOf("done", "error")) break
-                        }
-                    }
-                }.fold({ close() }, { close(it) })
-            }
-        })
-        awaitClose { call.cancel() }
-    }
 
     override fun changes(): Flow<ChangeNotice> = flow {
         val incoming = Channel<ChangeNotice>(64)

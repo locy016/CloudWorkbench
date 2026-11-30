@@ -4,7 +4,6 @@ import { pageLimit } from './cursors.mjs';
 import { configureHttpTransport, respondJson } from './http-transport.mjs';
 import { privateLoopback } from './mobile-session.mjs';
 import { exchangeRates } from './exchange-rates.mjs';
-import { streamSearch } from './search.mjs';
 import { newsSourceCatalog } from './news-sources.mjs';
 import { codexModels } from './models.mjs';
 import { buildStatus, isId, requestPattern } from './build-status.mjs';
@@ -147,10 +146,6 @@ export class Gateway {
           if (isId(job)) return respond(200, await this.builds.log(match[1], job));
         }
         throw fail(404, '接口不存在');
-      }
-      if (req.method === 'POST' && path === '/v1/search') {
-        if (!subject) throw fail(401, '搜索需要已配对的 SSH 连接');
-        return await streamSearch(await this.body(req, 4096), res);
       }
       if (req.method === 'GET' && path === '/v1/server-data/exchange-rates') {
         if (!subject) throw fail(401, '此数据需通过已授权的 SSH 连接读取');
