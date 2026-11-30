@@ -29,6 +29,9 @@
           },
           "quote": {
             "type": "string"
+          },
+          "keyword": {
+            "type": "string"
           }
         },
         "required": [
@@ -39,7 +42,8 @@
           "date",
           "title",
           "url",
-          "quote"
+          "quote",
+          "keyword"
         ],
         "additionalProperties": false
       }

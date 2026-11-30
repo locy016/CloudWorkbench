@@ -32,8 +32,11 @@ class SearchAcceptanceTest {
         compose.openWorkbenchTab("实验")
 
         fun submit(question: String, action: String) {
-            compose.onNodeWithTag("searchQuery").performScrollTo().performTextReplacement(question)
-            compose.onNodeWithText(action).performScrollTo().performClick()
+            if (compose.onAllNodesWithContentDescription("关闭结果").fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithContentDescription("关闭结果").performClick()
+            }
+            compose.onNodeWithTag("searchQuery").performTextReplacement(question)
+            compose.onNodeWithText(action).performClick()
         }
         fun waitFor(vararg states: String) {
             compose.waitUntil(250000) {
@@ -59,12 +62,13 @@ class SearchAcceptanceTest {
         waitFor("done")
         assertEquals(first, vm.search.job!!.getString("parent"))
         assertTrue(vm.search.job!!.getJSONObject("result").toString().contains("SQLite", ignoreCase = true))
-        compose.onNodeWithText("返回原问题").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("关闭结果").performClick()
+        compose.onNodeWithText("返回原问题").performClick()
         waitFor("done")
         assertEquals(first, vm.search.job!!.getString("id"))
         submit("梳理 SQLite 和 PostgreSQL 的并发模型及历史版本，查阅双方官方文档。", "搜索")
         waitFor("searching")
-        compose.onNodeWithText("取消搜索").performScrollTo().performClick()
+        compose.onNodeWithText("取消搜索").performClick()
         waitFor("cancelled")
         compose.onNodeWithText("搜索已取消").assertExists()
     }

@@ -1,12 +1,23 @@
 package cn.xux.cloudworkbench
 
 import androidx.core.net.toUri
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.style.TextOverflow
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -16,9 +27,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -32,77 +40,51 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val searchBanner = Brush.linearGradient(listOf(Color(0xFF102F5E), Accent, Color(0xFF166BD2)))
-private val signalBlue = Color(0xFF6DD5FF)
-
 @Composable internal fun ExperimentPage(search: ExperimentSearch, online: Boolean) {
     val job = search.job
-    val state = job?.optString("state")
     val id = job?.optString("id")
+    val state = job?.optString("state")
     val active = job != null && state !in searchTerminalStates
     val result = job?.optJSONObject("result")
-    var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedUrl by rememberSaveable { mutableStateOf("") }
-    var showTopics by rememberSaveable { mutableStateOf(false) }
-    var source by remember { mutableStateOf<JSONObject?>(null) }
-    val focus = LocalFocusManager.current
     val feed = search.topicFeed
-    val generatedAt = feed?.optLong("generatedAt") ?: 0L
+    val generated = feed?.optLong("generatedAt") ?: 0L
     val topics = feed?.optJSONArray("topics")?.objects().orEmpty().takeIf {
-        System.currentTimeMillis() - generatedAt < 86400000L
+        System.currentTimeMillis() - generated < 86400000L
     }.orEmpty()
-    val selected = topics.firstOrNull { it.optString("url") == selectedUrl } ?: topics.firstOrNull()
-    val topicMode = showTopics || job == null
-    val query = draft ?: if (topicMode) selected?.optString("question").orEmpty() else ""
-    val canSubmit = online && !active && query.isNotBlank()
-    val pageScroll = rememberScrollState()
-    val readerScroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
+    var draft by rememberSaveable { mutableStateOf<String?>(null) }
+    var selection by rememberSaveable { mutableStateOf("") }
+    var topicDetail by rememberSaveable { mutableStateOf<String?>(null) }
+    var reportOpen by rememberSaveable { mutableStateOf(false) }
+    var openOnCompletion by rememberSaveable { mutableStateOf<String?>(null) }
+    var source by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected = topics.firstOrNull { it.optString("url") == selection } ?: topics.firstOrNull()
+    val query = if (active) job.optString("question") else draft ?: selected?.optString("question").orEmpty()
+    val focus = LocalFocusManager.current
+    val backdrop = rememberSearchBackdrop()
     LaunchedEffect(id, online, search.cancelPending) { if (online && id != null) search.observe(id) }
     LaunchedEffect(online) { if (online) search.watchTopics() }
-    LaunchedEffect(id, topicMode) { readerScroll.scrollTo(0) }
-    fun submit(follow: Boolean) {
-        focus.clearFocus(); search.start(query, follow); draft = null; showTopics = false
-    }
-    val composer: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(searchBanner).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 66.dp), contentAlignment = Alignment.CenterStart) {
-                LensDrawing(Modifier.align(Alignment.CenterEnd).size(102.dp, 66.dp))
-                Text("智能搜索", fontSize = 32.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = Background)
-            }
-            TextField(value = query, onValueChange = { draft = it.take(1500) },
-                modifier = Modifier.fillMaxWidth().testTag("searchQuery"),
-                label = { Text(if (state == "done" && !topicMode) "继续提问" else "搜索问题") },
-                placeholder = { Text(selected?.optString("hint") ?: "输入问题") }, minLines = 1, maxLines = 4,
-                trailingIcon = if (query.isNotEmpty()) ({ IconButton({ draft = "" }) { Icon(Icons.Outlined.Close, "清空输入") } }) else null,
-                shape = RoundedCornerShape(8.dp), colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Background, unfocusedContainerColor = Background, cursorColor = Accent,
-                    focusedTextColor = Ink, unfocusedTextColor = Ink, focusedLabelColor = Accent,
-                    unfocusedLabelColor = Muted, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
-            if (topicMode && selected != null && !active) {
-                val hint = selected.getString("hint")
-                Row(Modifier.fillMaxWidth().clickable { draft = hint }.heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.Lightbulb, null, Modifier.size(18.dp), tint = AccentSurface)
-                    Text(hint, color = Background, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            ActionRow {
-                Button({ submit(false) }, enabled = canSubmit, shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentSurface, contentColor = Ink,
-                        disabledContainerColor = Color(0xFF315C93), disabledContentColor = Color(0xFFBBD0EF))) {
-                    Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("搜索")
-                }
-                if (state == "done" && !topicMode) TextButton({ submit(true) }, enabled = canSubmit,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Background, disabledContentColor = Color(0xFFC4DBF7))) { Text("追问") }
-                if (active) TextButton(search::cancel, enabled = !search.cancelPending,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Background)) { Text("取消搜索") }
-            }
+    LaunchedEffect(id, state) {
+        if (active && id != null) openOnCompletion = id
+        if (state == "done" && openOnCompletion == id) {
+            reportOpen = true
+            openOnCompletion = null
         }
     }
+    fun choose(item: JSONObject, key: String) {
+        selection = item.getString("url")
+        draft = item.getString(key)
+        topicDetail = null
+    }
+    fun submit(follow: Boolean) {
+        focus.clearFocus()
+        search.start(query, follow)
+        openOnCompletion = search.job?.optString("id")
+        draft = ""
+        reportOpen = false
+    }
     val status = when {
-        !online -> if (active) "连接恢复后将续接此任务" else "连接服务器后可搜索"
+        !online && active -> "连接恢复后将续接此任务"
+        !online -> "连接服务器后可搜索"
         search.cancelPending -> "正在确认取消"
         search.notice != null -> search.notice
         state == "loading" -> "正在读取原问题"
@@ -113,104 +95,135 @@ private val signalBlue = Color(0xFF6DD5FF)
         active -> "正在启动检索"
         else -> null
     }
-    val reader: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (job != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    DeskTab("搜索结果", !topicMode) { showTopics = false }
-                    DeskTab("热点选题", topicMode) { showTopics = true }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        SearchSky(backdrop, Modifier.matchParentSize())
+        val inset = if (maxWidth < 420.dp) 12.dp else 24.dp
+        val compact = maxHeight < 430.dp
+        val dockHeight = (maxHeight * .30f).coerceAtMost(268.dp)
+        if (maxHeight >= 285.dp) {
+            KeywordMap(topics, selected?.optString("url"), { if (!active) choose(it,"question") },
+                Modifier.align(Alignment.TopCenter).widthIn(max = 850.dp).fillMaxWidth()
+                    .height((maxHeight * .36f).coerceAtMost(315.dp)).padding(horizontal = inset))
+        }
+        Column(Modifier.align(Alignment.Center).widthIn(max = 860.dp).fillMaxWidth().padding(horizontal = inset),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            FrostedPane(backdrop, Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextField(value = query, onValueChange = { draft = it.take(1500) }, readOnly = active,
+                        modifier = Modifier.weight(1f).testTag("searchQuery"),
+                        placeholder = { Text("输入搜索问题", maxLines = 1) }, maxLines = if (compact) 1 else 2,
+                        trailingIcon = if (!active && query.isNotEmpty()) ({
+                            IconButton({ draft = "" }) { Icon(Icons.Outlined.Close, "清空输入", Modifier.size(18.dp)) }
+                        }) else null,
+                        colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent, cursorColor = Accent))
+                    if (state == "done" && !draft.isNullOrBlank()) TextButton({ submit(true) }, enabled = online) { Text("追问") }
+                    Button(onClick = { if (active) search.cancel() else submit(false) },
+                        enabled = if (active) !search.cancelPending else online && query.isNotBlank(),
+                        shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+                        Text(if (active) "取消搜索" else "搜索", maxLines = 1)
+                    }
                 }
-                HorizontalDivider(color = Outline)
             }
-            if (status != null) {
-                if (active) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = Outline)
-                Text(status, color = Accent, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (active) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                status?.let { Text(it, color = Ink, style = MaterialTheme.typography.labelMedium) }
+                if (result != null) TextButton({ reportOpen = true }) {
+                    Icon(Icons.Outlined.Article, null, Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("查看搜索结果")
+                }
+                if (!active && job != null && !job.isNull("parent")) TextButton({
+                    search.previous(); openOnCompletion = search.job?.optString("id")
+                }, enabled = online) { Text("返回原问题") }
             }
-            if (topicMode) {
-                TopicList(topics, showTitle = job == null, stamp = generatedAt, status = feed?.optString("state"), online = online, selectedUrl = selected?.optString("url"),
-                    onSource = { source = it }, onPick = { item ->
-                        selectedUrl = item.getString("url"); draft = item.getString("question")
-                        scope.launch { pageScroll.animateScrollTo(0) }
-                    })
-            } else {
-                if (!active && job != null && !job.isNull("parent"))
-                    TextButton({ search.previous() }, enabled = online) { Text("返回原问题") }
-                if (result != null) SearchReport(result, job.optString("question")) { source = it }
-                else job?.optString("question")?.takeIf { it.isNotBlank() }?.let { DeskHeading(it) }
+        }
+        if (!compact || maxHeight >= 360.dp) {
+            FrostedPane(backdrop, Modifier.align(Alignment.BottomCenter).widthIn(max = 960.dp).fillMaxWidth()
+                .padding(start = inset, end = inset, bottom = if (compact) 6.dp else 16.dp)) {
+                TopicDock(topics, feed?.optString("state"), generated, online, selected?.optString("url"),
+                    Modifier.heightIn(max = dockHeight)) { topicDetail = it.toString() }
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Background)) {
-        if (maxWidth >= 840.dp) {
-            Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                Column(Modifier.width(308.dp).verticalScroll(pageScroll)) { composer() }
-                Column(Modifier.weight(1f).verticalScroll(readerScroll)) { reader() }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(LocalPagePadding.current),
-                verticalArrangement = Arrangement.spacedBy(20.dp)) { composer(); reader() }
+    if (reportOpen && result != null) ReadingWindow("搜索结果", "关闭结果", { reportOpen = false }) {
+        SearchReport(result, job.optString("question")) { source = it.toString() }
+    }
+    topicDetail?.let { raw ->
+        val item = remember(raw) { JSONObject(raw) }
+        ReadingWindow("热点选题", "关闭话题", { topicDetail = null }) {
+            Text(item.getString("category") + "   ·   " + item.getString("date"), color = Accent)
+            DeskHeading(item.getString("headline"))
+            Text(item.getString("question"), color = Ink)
+            Button({ choose(item,"question") }, enabled = !active) { Text("使用这个问题") }
+            HorizontalDivider(color = Outline)
+            Text("延伸提问", fontWeight = FontWeight.Bold, color = Muted)
+            TextButton({ choose(item,"hint") }, enabled = !active) { Text(item.getString("hint")) }
+            TextButton({ source = raw }) { Text("查看来源  ·  " + item.getString("url").toUri().host.orEmpty()) }
         }
     }
-    source?.let { SourceDetail(it) { source = null } }
+    source?.let { raw -> SourceDetail(remember(raw) { JSONObject(raw) }) { source = null } }
 }
 
-@Composable private fun DeskTab(text: String, selected: Boolean, click: () -> Unit) {
-    Column(Modifier.clickable(onClick = click).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-        Text(text, color = if (selected) Accent else Muted, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-        Spacer(Modifier.height(5.dp))
-        Box(Modifier.size(22.dp, 3.dp).background(if (selected) Accent else Color.Transparent))
+@Composable private fun TopicDock(topics: List<JSONObject>, status: String?, generated: Long, online: Boolean,
+    selected: String?, modifier: Modifier, onOpen: (JSONObject) -> Unit) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("热点选题", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+            val time = if (generated > 0L) SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(generated)) else ""
+            Text(if (!online) "离线" else if (status == "refreshing") "更新中" else if (status == "unavailable") "更新暂不可用"
+                else if (time.isNotBlank()) "$time 更新" else "", style = MaterialTheme.typography.labelSmall, color = Muted)
+        }
+        if (topics.isEmpty()) Text(if (!online) "连接后可获取话题" else if (status == "unavailable") "暂未取得可核验的话题"
+            else "正在整理近期新闻…", Modifier.padding(vertical = 8.dp), color = Muted)
+        else LazyColumn {
+            items(topics, key = { it.getString("url") }) { item ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpen(item) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(6.dp).background(if (item.optString("url") == selected) Accent else Color(0xFF84ABDD), CircleShape))
+                    Text(item.getString("headline"), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Medium, color = Ink)
+                    Text(item.getString("category"), style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Accent)
+                }
+            }
+        }
     }
 }
 
-@Composable private fun LensDrawing(modifier: Modifier) {
-    Canvas(modifier) {
-        val h = size.height
-        val center = Offset(size.width * .54f, h * .49f)
-        val fine = Color(0xFFA5D6FF)
-        for (i in 0..8) {
-            val x = size.width * i / 8
-            drawLine(fine.copy(alpha = .23f), Offset(x, 0f), Offset(x,h))
+@Composable private fun ReadingWindow(label: String, dismissLabel: String, dismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit) {
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            if (Build.VERSION.SDK_INT >= 31 && window != null) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.attributes = window.attributes.apply { blurBehindRadius = 18 }
+            }
+            window?.setDimAmount(.24f)
+            onDispose { }
         }
-        for (i in 0..5) {
-            val y = h*i/5
-            drawLine(fine.copy(alpha = .23f), Offset(0f,y), Offset(size.width,y))
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().pointerInput(dismiss) { detectTapGestures { dismiss() } })
+            Surface(Modifier.padding(16.dp).widthIn(max = 810.dp).fillMaxWidth().heightIn(max = maxHeight * .86f),
+                color = Color(0xF3F5F9FF), shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, Color.White), shadowElevation = 12.dp) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Accent)
+                        IconButton(dismiss) { Icon(Icons.Outlined.Close, dismissLabel) }
+                    }
+                    HorizontalDivider(color = Outline)
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+                }
+            }
         }
-        for (r in listOf(.17f,.3f,.43f)) drawCircle(fine, h*r, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-        val tip = center + Offset(h*.30f,-h*.30f)
-        drawLine(signalBlue, center, tip, 1.2.dp.toPx())
-        drawCircle(signalBlue, 3.dp.toPx(), tip)
-        drawCircle(Background, 2.dp.toPx(), center)
     }
 }
 
 @Composable private fun DeskHeading(text: String) {
     Text(text, fontSize = 26.sp, lineHeight = 35.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = Ink)
-}
-
-@Composable private fun TopicList(topics: List<JSONObject>, showTitle: Boolean, stamp: Long, status: String?, online: Boolean,
-    selectedUrl: String?, onSource: (JSONObject) -> Unit, onPick: (JSONObject) -> Unit) {
-    if (showTitle) DeskHeading("热点选题")
-    val time = if (stamp > 0) SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(stamp)) else ""
-    val caption = when {
-        !online -> "离线" + if (topics.isNotEmpty()) " · $time 更新" else ""
-        status == "unavailable" -> if (topics.isEmpty()) "暂未取得可核验的话题，可直接输入问题" else "$time 更新 · 暂未取得新话题"
-        status == null || status == "refreshing" -> if (topics.isEmpty()) "Codex 正在检索近期新闻并核验来源…" else "$time 更新 · 正在整理新话题"
-        else -> "$time 更新"
-    }
-    Text(caption, color = Muted, style = MaterialTheme.typography.bodySmall)
-    topics.forEach { item ->
-        Column(Modifier.fillMaxWidth().background(if (item.getString("url")==selectedUrl) Color(0xFFDFEBFC) else Background)
-            .padding(horizontal = 14.dp)) {
-            Column(Modifier.fillMaxWidth().clickable { onPick(item) }.padding(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(item.getString("category") + "   /   " + item.getString("date"), color = Accent, style = MaterialTheme.typography.labelMedium)
-                Text(item.getString("headline"), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                Text(item.getString("question"), color = Muted)
-            }
-            TextButton({ onSource(item) }) { Text(item.getString("url").toUri().host.orEmpty() + "  ↗", color = Accent) }
-        }
-        HorizontalDivider(color = Outline)
-    }
 }
 
 @Composable private fun SearchReport(result: JSONObject, question: String, onSource: (JSONObject) -> Unit) {
@@ -287,16 +300,16 @@ private fun evidenceLabel(source: JSONObject) = when (source.optString("status")
 @Composable private fun SourceDetail(item: JSONObject, close: () -> Unit) {
     val uri = LocalUriHandler.current
     var error by remember(item) { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = close, containerColor = Background, title = { DeskHeading(item.getString("title")) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(evidenceLabel(item), color = Accent, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(3.dp, 28.dp).background(Accent))
-                Text(item.getString("quote"), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)
-            }
-            Text(item.getString("url"), color = Muted, style = MaterialTheme.typography.bodySmall)
-            if (error) Text("设备无法打开此地址", color = Accent)
-        } }, confirmButton = { TextButton({ runCatching { uri.openUri(item.getString("url")) }.onFailure { error = true } },
-            enabled = item.getString("url").startsWith("https://")) { Text("打开原文", color = Accent) } },
-        dismissButton = { TextButton(close) { Text("关闭", color = Muted) } })
+    ReadingWindow("引用来源", "关闭来源", close) {
+        DeskHeading(item.getString("title"))
+        Text(evidenceLabel(item), color = Accent, fontWeight = FontWeight.Bold)
+        Text(item.getString("quote"), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)
+        Text(item.getString("url"), color = Muted, style = MaterialTheme.typography.bodySmall)
+        if (error) Text("设备无法打开此地址", color = Muted)
+        Row {
+            TextButton(close) { Text("关闭") }
+            TextButton({ runCatching { uri.openUri(item.getString("url")) }.onFailure { error = true } },
+                enabled = item.getString("url").startsWith("https://")) { Text("打开原文") }
+        }
+    }
 }
