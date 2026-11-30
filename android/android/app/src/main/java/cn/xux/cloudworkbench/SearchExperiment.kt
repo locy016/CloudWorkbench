@@ -201,10 +201,14 @@ import org.json.JSONObject
                                 OutlinedTextField(follow, { follow = it.take(200) }, singleLine = true,
                                     modifier = Modifier.fillMaxWidth(), placeholder = { Text("只追问这一项") },
                                     trailingIcon = { TextButton(enabled = !busy && follow.isNotBlank(), onClick = {
-                                        val contextFacts = cells.joinToString("；") { cell ->
-                                            listOf(cell.optString("subject"), cell.getString("text")).filter(String::isNotBlank).joinToString("：")
-                                        }.take(240)
-                                        search("原问题「${question.take(160)}」，选中「$label」：$contextFacts。只回答此追问：$follow", label)
+                                        val contextCells = cells.take(3)
+                                        val charactersPerCell = 240 / contextCells.size
+                                        val contextFacts = contextCells.joinToString("；") { cell ->
+                                            val subject = cell.optString("subject").take(charactersPerCell / 2)
+                                            val text = cell.getString("text").take(charactersPerCell - subject.length)
+                                            listOf(subject, text).filter(String::isNotBlank).joinToString("：")
+                                        }
+                                        search("只回答追问「$follow」。选中「$label」：$contextFacts。原问题「${question.take(140)}」", label)
                                     }) { Text("追问") } })
                                 replies[label]?.let { reply ->
                                     Text(reply.getString("question"), fontWeight = FontWeight.Bold)
