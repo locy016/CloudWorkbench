@@ -101,13 +101,23 @@ export async function verifySources(sources, signal, load = pageText) {
     checked.push(...await Promise.all(sources.slice(i, i + 3).map(async source => {
       let url;
       try { url = checkUrl(source.url, true); url.hash = ''; } catch {
-        return { ...source, url: '', status: 'unavailable' };
+        return { ...source, url: '', status: 'unavailable', reason: '来源地址未通过公开 HTTPS 网页检查。' };
       }
-      if (!pages.has(url.href)) pages.set(url.href, load(url).catch(() => null));
-      const page = await pages.get(url.href);
+      if (!pages.has(url.href)) {
+        pages.set(url.href, load(url).then(text => ({ text })).catch(error => ({
+          reason: error?.readReason || (error?.code === 'ABORT_ERR' ? '读取来源网页超过 8 秒。' : '服务器未能取得来源网页正文。')
+        })));
+      }
+      const { text, reason } = await pages.get(url.href);
+      if (!text) return { ...source, status: 'unavailable', reason: reason || '该网页没有可读取的正文。' };
       const quote = normalized(source.quote);
-      const status = page == null ? 'unavailable' : quote.length >= 12 && page.includes(quote) ? 'matched' : 'unmatched';
-      return { ...source, status };
+      const start = text.indexOf(quote);
+      if (quote.length < 12 || start < 0) return { ...source, status: 'unmatched',
+        reason: quote.length < 12 ? '摘录不足 12 个字符，无法可靠定位。' : '已读取网页，但正文中未找到下面这段连续文字。' };
+      const end = start + quote.length;
+      return { ...source, status: 'matched', passage: {
+        before: text.slice(Math.max(0, start - 64), start), hit: text.slice(start, end), after: text.slice(end, end + 64)
+      } };
     })));
   }
   signal.throwIfAborted();

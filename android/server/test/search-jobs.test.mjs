@@ -13,6 +13,11 @@ test('quotation status distinguishes exact passages, missing passages and unread
   assert.equal((await check(async () => sample.sources[0].quote)).sources[0].status, 'matched');
   assert.equal((await check(async () => 'a different passage')).sources[0].status, 'unmatched');
   assert.equal((await check(async () => { throw Error(); })).sources[0].status, 'unavailable');
+  const { sources } = await check(async () => 'Before. ' + sample.sources[0].quote + ' After.');
+  assert.deepEqual(sources[0].passage, { before: 'Before. ', hit: sample.sources[0].quote, after: ' After.' });
+  const blocked = (await check(async () => { throw Object.assign(Error(), { readReason: '来源网站返回 HTTP 403。' }); })).sources[0];
+  assert.equal(blocked.reason, '来源网站返回 HTTP 403。');
+  assert.equal(blocked.passage, undefined);
   const bad = structuredClone(sample);
   bad.rows[0].cells[0].refs = ['missing'];
   await assert.rejects(checkResult(bad, new AbortController().signal), /无效的引用/);

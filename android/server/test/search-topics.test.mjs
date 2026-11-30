@@ -10,7 +10,7 @@ test('topic selection checks date, URL, original text and duplicate sources', as
   const topics = await verifiedTopics([topic, topic, { ...topic, date: '2026-11-27' }, { ...topic, date: '2026-12-01' },
     { ...topic, headline: '另一题', url: 'https://example.org/other', quote: 'a fabricated passage' }],
     now, new AbortController().signal, async () => topic.quote);
-  assert.deepEqual(topics, [{ ...topic, status: 'matched' }]);
+  assert.deepEqual(topics, [{ ...topic, status: 'matched', passage: { before: '', hit: topic.quote, after: '' } }]);
 });
 test('concurrent readers share a refresh and retain the last verified edition during an outage', async t => {
   const store = new Store(':memory:'); let time = now, calls = 0;

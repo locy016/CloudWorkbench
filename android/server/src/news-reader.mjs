@@ -16,7 +16,7 @@ const blockKinds = new Map([
 ]);
 const text = value => value?.replace(/\s+/g, ' ').trim() ?? '';
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const unavailable = () => fail(503, '来源暂未提供可读取的正文');
+const unavailable = readReason => Object.assign(fail(503, '来源暂未提供可读取的正文'), { readReason });
 
 function articleUrl(value, hosts, base) {
   try {
@@ -40,21 +40,21 @@ export async function readPage(url, { hosts, lookup, json = false }) {
     });
     if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
       response.destroy();
-      if (!response.headers.location) throw unavailable();
+      if (!response.headers.location) throw unavailable('网页要求跳转，但未返回目标地址。');
       url = articleUrl(response.headers.location, hosts, url);
-      if (!url) throw unavailable();
+      if (!url) throw unavailable('网页跳转到了允许读取的来源范围之外。');
       continue;
     }
     const type = response.headers['content-type'] ?? '';
     if (response.statusCode !== 200 || !types.includes(type.split(';')[0].trim().toLowerCase())) {
       response.destroy();
-      throw unavailable();
+      throw unavailable(response.statusCode !== 200 ? `来源网站返回 HTTP ${response.statusCode}。` : '该地址返回的内容不是可核验的 HTML 网页。');
     }
     const chunks = [];
     let size = 0;
     for await (const chunk of response) {
       size += chunk.length;
-      if (size > maxPageBytes) throw unavailable();
+      if (size > maxPageBytes) throw unavailable('网页超过单次读取的 2 MiB 上限。');
       chunks.push(chunk);
     }
     const bytes = Buffer.concat(chunks);
@@ -63,7 +63,7 @@ export async function readPage(url, { hosts, lookup, json = false }) {
       : null;
     return decodeResource(bytes, charset ? `${type}; charset=${charset}` : type, json ? 'json' : 'html');
   }
-  throw unavailable();
+  throw unavailable('网页连续跳转，超过读取上限。');
 }
 
 function articleWords(value) {

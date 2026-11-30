@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -110,6 +113,7 @@ private class Globe(bitmap: Bitmap) {
     val seed = rememberSaveable { Random.nextInt() }
     val sky = remember(seed) { NightSky(seed) }
     val resources = LocalContext.current.resources
+    val dust = remember(resources) { BitmapFactory.decodeResource(resources, R.drawable.search_dust).asImageBitmap() }
     val globe = remember(resources) { Globe(BitmapFactory.decodeResource(resources,R.drawable.search_earth)) }
     val time = rememberInfiniteTransition(label="星空时钟").animateFloat(0f,cycle,
         infiniteRepeatable(tween((cycle*1000).toInt(), easing=LinearEasing)),label="地球自转")
@@ -120,12 +124,13 @@ private class Globe(bitmap: Bitmap) {
     }.drawWithCache {
         val w=size.width
         val h=size.height
-        val center=Offset(w*.5f,h*.50f)
-        val radius=minOf(w*.32f,h*.29f)
+        val center=Offset(w*.5f,h*.34f)
+        val radius=minOf(w*.24f,h*.215f)
         val night=Brush.linearGradient(listOf(Color(0xFF07152F),Color(0xFF112C55),Color(0xFF050D22)))
         val nebula=Brush.radialGradient(listOf(Color(0x66375FA6),Color.Transparent),Offset(w*.8f,h*.28f),w*.75f)
+        val dustSize = IntSize((w*1.09f).toInt(), (h*1.09f).toInt())
         val atmosphere=Brush.radialGradient(0f to Color.Transparent,.78f to Color.Transparent,
-            .88f to Color(0x8F67BDFF),.94f to Color(0x332766B1),1f to Color.Transparent,center=center,radius=radius*1.13f)
+            .88f to Color(0x6567BDFF),.94f to Color(0x222766B1),1f to Color.Transparent,center=center,radius=radius*1.13f)
         val dusk=Brush.linearGradient(listOf(Color(0x183DA5FF),Color.Transparent,Color(0xA5101A38),Color(0xED050D21)),
             center-Offset(radius*.85f,radius*.6f),center+Offset(radius,radius*.25f))
         val limb=Brush.radialGradient(0f to Color.Transparent,.82f to Color.Transparent,
@@ -135,11 +140,21 @@ private class Globe(bitmap: Bitmap) {
             val t=if (animate) seconds.value else 0f
             drawRect(night)
             drawRect(nebula)
+            val phase = t * (2 * PI / cycle).toFloat()
+            drawImage(dust, dstSize = dustSize,
+                dstOffset = IntOffset((-w*.045f + w*.016f*sin(phase)).toInt(),
+                    (-h*.045f + h*.012f*cos(phase)).toInt()), alpha = .85f)
             sky.stars.forEach { star ->
                 val twinkle=.58f+.38f*sin(star.phase+t*star.beats*(2*PI/cycle)).toFloat()
-                val pos=Offset(w*star.x,h*star.y)
+                val depth = star.radius * star.radius
+                val pos = Offset(w*star.x + depth*6.dp.toPx()*sin(phase),
+                    h*star.y + depth*3.dp.toPx()*cos(phase))
                 val r=star.radius.dp.toPx()
-                if (star.radius>1.36f) drawCircle(Color(0xFF80B8FF).copy(alpha=twinkle*.17f),r*2.8f,pos)
+                if (star.radius > 1.37f) {
+                    drawCircle(Color(0xFF80B8FF).copy(alpha=twinkle*.09f),r*2.8f,pos)
+                    drawLine(Color(0xFFAFDFFF).copy(alpha=twinkle*.55f),
+                        pos-Offset(r*2.6f,0f),pos+Offset(r*2.6f,0f),r*.40f)
+                }
                 drawCircle(Color(0xFFE3F4FF).copy(alpha=twinkle),r,pos)
             }
             if (animate) sky.meteors.forEach { m ->
@@ -161,7 +176,7 @@ private class Globe(bitmap: Bitmap) {
             drawIntoCanvas { globe.draw(it.nativeCanvas,center,radius,t) }
             drawCircle(dusk,radius,center)
             drawCircle(limb,radius,center)
-            drawCircle(Color(0x9ABEEAFF),radius,center,style=Stroke(.8.dp.toPx()))
+            drawCircle(Color(0x66BEEAFF),radius,center,style=Stroke(.8.dp.toPx()))
         }
     }) {}
 }

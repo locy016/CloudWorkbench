@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
     var menuOpen by remember { mutableStateOf(false) }
     var connectionHelp by rememberSaveable { mutableStateOf(false) }
     var browserOpened by remember { mutableStateOf(vm.tab == WorkbenchPage.Browse) }
+    val experimentsVisible = vm.tab == WorkbenchPage.Experiments
     val browserVisible = vm.tab == WorkbenchPage.Browse
     val pageState = rememberSaveableStateHolder()
     LaunchedEffect(browserVisible) { if (browserVisible) browserOpened = true }
@@ -144,7 +145,7 @@ class MainActivity : ComponentActivity() {
             }
             CompositionLocalProvider(LocalPagePadding provides pagePadding) {
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (!keyboardOpen && !browserVisible) {
+                    if (!keyboardOpen && !browserVisible && !experimentsVisible) {
                         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = pagePadding).heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             menuButton?.invoke()
@@ -158,7 +159,7 @@ class MainActivity : ComponentActivity() {
                         }
                         HorizontalDivider(color = Outline)
                     }
-                    if ((vm.connecting || vm.reconnecting) && vm.tab != WorkbenchPage.Cloud) {
+                    if ((vm.connecting || vm.reconnecting) && vm.tab != WorkbenchPage.Cloud && !experimentsVisible) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                     }
                     vm.error?.let { message ->
@@ -178,12 +179,12 @@ class MainActivity : ComponentActivity() {
                             }
                             Box(browserLayout) { BrowserPage(vm, visible = browserVisible, menuButton = menuButton.takeIf { browserVisible }) }
                         }
-                        if (!browserVisible) Box(Modifier.widthIn(max = 1120.dp).fillMaxWidth().fillMaxHeight()) {
+                        if (!browserVisible) Box(if (experimentsVisible) Modifier.fillMaxSize() else Modifier.widthIn(max = 1120.dp).fillMaxSize()) {
                             when (vm.tab) {
                                 WorkbenchPage.Cloud -> Dashboard(vm)
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
                                 WorkbenchPage.Chronicle -> pageState.SaveableStateProvider("chronicle") { ChroniclePage() }
-                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiment-search") { ExperimentPage(vm.search, vm.serverDataConnected) }
+                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiment-search") { ExperimentPage(vm.search, vm.serverDataConnected) { menuOpen = true } }
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
                                 WorkbenchPage.Browse -> Unit
                             }
