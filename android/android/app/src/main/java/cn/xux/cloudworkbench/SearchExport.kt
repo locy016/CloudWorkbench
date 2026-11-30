@@ -16,8 +16,8 @@ internal fun searchMarkdown(
 ) = buildString {
     appendLine("# " + result.optString("pageTitle").ifBlank { question })
     appendLine(); appendLine(question)
-    result.optString("scope").takeIf(String::isNotBlank)?.let { appendLine("\\n事件范围 · $it") }
-    if (filter.isNotBlank()) appendLine("\\n筛选条件 · $filter")
+    result.optString("scope").takeIf(String::isNotBlank)?.let { appendLine(); appendLine("事件范围 · $it") }
+    if (filter.isNotBlank()) appendLine("\n筛选条件 · $filter")
     fun writeNode(node: SearchNode, selections: Map<String, String>, nested: Boolean = false) {
         val title = node.title.ifBlank { node.label }
         if (title.isNotBlank()) { appendLine(); appendLine("## $title") }
