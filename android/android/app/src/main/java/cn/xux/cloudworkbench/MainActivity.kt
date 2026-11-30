@@ -1131,8 +1131,9 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
         showMaintenance = false
         showConnectionHelp(false)
     }
-    LaunchedEffect(vm.connected, connectionHelp) {
-        if (vm.connected && connectionHelp) closeHelp()
+    val healthy = vm.connected && vm.hostOnline && !vm.reconnecting
+    LaunchedEffect(healthy, connectionHelp) {
+        if (healthy && connectionHelp) closeHelp()
     }
 
     PageColumn {
@@ -1142,24 +1143,32 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
                 StatusPill("状态：$serverStatus", vm.connected)
             }
             Text(WORKBENCH_DOMAIN, color = Muted, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            if (!vm.connected) ActionRow {
+            if (vm.connected && vm.projectsReadAt > 0) Text(
+                "已读取 ${vm.projects.size} 个工作区 · ${overviewTime(vm.projectsReadAt)}",
+                style = MaterialTheme.typography.bodySmall, color = Muted)
+            if (!healthy) ActionRow {
+                if (vm.waitingToRetry) TextButton(onClick = vm::retryNow) { Text("立即重试") }
                 if (retry) {
                     Button(onClick = { vm.connect() }, enabled = !readingKey, modifier = Modifier.testTag("reconnect")) {
                         Text("重试连接")
                     }
                 }
-                TextButton(onClick = { showConnectionHelp(true) }, enabled = canChange,
+                TextButton(onClick = { showConnectionHelp(true) }, enabled = !readingKey,
                     modifier = Modifier.testTag("connectionHelp")) { Text("连接问题") }
             }
         }
         AppUpdatePanel(vm.appUpdates, vm.connected)
     }
-    if (connectionHelp && !vm.connected) AlertDialog(
+    if (connectionHelp && !healthy) AlertDialog(
         onDismissRequest = { closeHelp() },
         title = { Text("连接问题") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("状态：$serverStatus")
+                if (vm.connecting || vm.reconnecting || vm.connected) Text("当前阶段：${vm.connectionStage.label}")
+                vm.connectionFailure?.let {
+                    Text("最近失败（${whenText(vm.connectionFailureAt)}）：$it", color = Amber)
+                }
                 if (showImport) {
                     Text("请使用管理员提供的工作台专用私钥。")
                     OutlinedButton(onClick = { importKey.launch(arrayOf("*/*")) }, enabled = canMaintain,
@@ -1168,7 +1177,7 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
                     }
                     if (keyReadError) Text("请选择有效且不带口令的工作台私钥", color = Amber)
                 } else {
-                    Text(if (vm.reconnecting) "正在恢复服务器连接，请稍候。" else "请检查网络后重试连接。")
+                    if (!vm.reconnecting && vm.connectionFailure == null) Text("请检查网络后重试连接。")
                     if (canMaintain) TextButton(onClick = { showMaintenance = true },
                         modifier = Modifier.testTag("connectionMaintenance")) { Text("维护选项") }
                 }
@@ -1181,6 +1190,7 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
                 enabled = canMaintain && pendingKey != null,
                 modifier = Modifier.testTag("connect")
             ) { Text(if (vm.connecting) "正在连接…" else "验证并连接") }
+            else if (vm.waitingToRetry) TextButton(onClick = vm::retryNow) { Text("立即重试") }
             else if (retry) TextButton(onClick = { vm.connect(onSuccess = ::closeHelp) }) { Text("重试连接") }
         },
         dismissButton = { TextButton(onClick = { closeHelp() }) { Text("关闭") } }

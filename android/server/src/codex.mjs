@@ -32,7 +32,7 @@ export class Codex extends EventEmitter {
       if (m.method) this.emit(m.id !== undefined ? 'request' : 'notification', m);
       else if (this.pending.has(m.id)) {
         const q = this.pending.get(m.id); this.pending.delete(m.id); clearTimeout(q.timer);
-        m.error ? q.reject(new Error(m.error.message || 'Codex 请求失败')) : q.resolve(m.result);
+        m.error ? q.reject(Object.assign(new Error(m.error.message || 'Codex 请求失败'), { rpcCode: m.error.code })) : q.resolve(m.result);
       }
     });
     await this.rpc('initialize', { clientInfo: { name: 'cloud_workbench', title: '云端工作台', version: '0.3.0' }, capabilities: { experimentalApi: true } });

@@ -281,7 +281,7 @@ internal fun ConversationComposer(vm: WorkbenchModel, statusHint: String?, onEdi
                             Button(onClick = { vm.send() }, enabled = canSend,
                                 modifier = Modifier.heightIn(min = 44.dp).testTag("send"),
                                 contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                Text(if (vm.retrySubmission) "重试" else "发送", maxLines = 1)
+                                Text(if (vm.needsReceiptCheck) "核对回执" else if (vm.retrySubmission) "重试" else "发送", maxLines = 1)
                             }
                         }
                     }

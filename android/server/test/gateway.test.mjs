@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { Gateway } from '../src/gateway.mjs';
 import { Store } from '../src/store.mjs';
 import { newsTranslation } from '../src/news-translation.mjs';
@@ -24,7 +27,7 @@ class Fake extends EventEmitter {
   close() {}
 }
 async function fixture(t, options = {}) {
-  const codex = new Fake(); const store = new Store(':memory:');
+  const codex = new Fake(); const store = options.store ?? new Store(':memory:');
   const g = new Gateway({ codex, store, token: 'test-token-123456789012345678901234567890', cwd: '/test/work', ...options });
   await new Promise(r => g.http.listen(0, '127.0.0.1', r)); t.after(() => g.close());
   const call = async (path, body, extra = {}, method = body === undefined ? 'GET' : 'POST') => {
@@ -399,6 +402,95 @@ test('a duplicate cannot clear a draft when the original start has no confirmed 
   g.startingRequestId = null;
   assert.equal((await call(path, { text: '检查', requestId })).body.receipt.state, 'unknown');
 });
+test('a lost start reply is reconciled by client message ID without re-executing the turn', async t => {
+  const { call, codex, store } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const path = `/v1/threads/${id}/messages`;
+  const requestId = 'receipt-network-loss';
+  const send = { requestId, text: '检查状态' };
+  const original = codex.rpc.bind(codex);
+  let starts = 0, showRecord = false;
+  codex.rpc = async (method, args) => {
+    if (method === 'turn/start') {
+      starts++;
+      assert.equal(args.clientUserMessageId, requestId);
+      throw new Error('连接中断');
+    }
+    if (method === 'thread/turns/list') {
+      assert.equal(args.threadId, store.thread(id).codexId);
+      if (!args.cursor) return { data: [{ id: 'other', items: [{ type: 'userMessage', clientId: 'other' }] }], nextCursor: 'p2' };
+      return { data: showRecord ? [{ id: 'original-turn', items: [{ type: 'userMessage', clientId: requestId }] }] : [] };
+    }
+    return original(method, args);
+  };
+  assert.equal((await call(path, send)).body.receipt.state, 'unknown');
+  assert.equal((await call(path, { ...send, text: '另一条指令' })).status, 409);
+  assert.equal((await call(path, send)).body.receipt.state, 'unknown');
+  showRecord = true;
+  assert.equal((await call(`/v1/threads/${id}/updates?requestId=${requestId}`)).body.receipt.state, 'accepted');
+  assert.equal(store.request(requestId).turnId, 'original-turn');
+  assert.equal((await call(path, send)).body.receipt.state, 'accepted');
+  assert.equal(starts, 1);
+});
+
+test('restart distinguishes preparation from dispatch and reconciles the persisted request', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'workbench-receipts-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'test.db');
+  const first = new Store(path);
+  first.create('local-thread', 'Test');
+  first.remote('local-thread', 'remote-thread');
+  first.beginRequest('prepared-request', 'local-thread', 'initial-hash');
+  first.beginRequest('dispatched-request', 'local-thread', 'another-hash');
+  first.finishRequest('dispatched-request', 'dispatching');
+  first.close();
+  const store = new Store(path);
+  const { call, codex } = await fixture(t, { store });
+  const read = async id => (await call('/v1/threads/local-thread/updates?requestId=' + id)).body.receipt.state;
+  assert.equal(await read('prepared-request'), 'failed');
+  codex.rpc = async (method, args) => {
+    assert.equal(method, 'thread/turns/list');
+    assert.equal(args.threadId, 'remote-thread');
+    return { data: [{ id: 'persisted-turn', items: [{ type: 'userMessage', clientId: 'dispatched-request' }] }] };
+  };
+  assert.equal(await read('dispatched-request'), 'accepted');
+  assert.equal(store.request('dispatched-request').turnId, 'persisted-turn');
+});
+
+test('a completed turn with a lost reply retains its receipt even when history is unavailable', async t => {
+  const { call, codex } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const original = codex.rpc.bind(codex);
+  codex.rpc = async (method, args) => {
+    if (method !== 'turn/start') return original(method, args);
+    const params = { threadId: args.threadId, turnId: 'turn-confirmed' };
+    codex.emit('notification', { method: 'item/started', params: { ...params,
+      item: { type: 'userMessage', clientId: args.clientUserMessageId } } });
+    codex.emit('notification', { method: 'turn/completed', params: { ...params, turn: { id: params.turnId, status: 'completed' } } });
+    throw new Error('回执超时');
+  };
+  const response = await call(`/v1/threads/${id}/messages`, { requestId: 'receipt-early-finish', text: '读取' });
+  assert.equal(response.body.receipt.state, 'accepted');
+  assert.equal(response.body.thread.status, 'idle');
+});
+
+test('a definite rejection can retry only the original input', async t => {
+  const { call, codex } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const original = codex.rpc.bind(codex);
+  const path = `/v1/threads/${id}/messages`;
+  const input = { text: '读取', requestId: 'receipt-invalid-start' };
+  codex.rpc = (method, args) => {
+    if (method === 'turn/start') throw Object.assign(new Error('invalid params'), { rpcCode: -32602 });
+    return original(method, args);
+  };
+  await call(path, input);
+  assert.equal((await call(`/v1/threads/${id}/updates?requestId=${input.requestId}`)).body.receipt.state, 'failed');
+  codex.rpc = original;
+  assert.equal((await call(path, { ...input, browserContext: { text: 'changed' } })).status, 409);
+  assert.equal((await call(path, input)).body.receipt.state, 'accepted');
+});
+
 test('user questions require each answer; permission grants require an explicit decision', async t => {
   const { call, codex } = await fixture(t);
   const id = (await call('/v1/threads', {})).body.thread.id;
@@ -441,7 +533,13 @@ test('a rejected submission can retry its request ID without duplicating the use
   const { call, codex } = await fixture(t);
   const id = (await call('/v1/threads', {})).body.thread.id;
   const rpc = codex.rpc.bind(codex); let first = true;
-  codex.rpc = async (method, params) => { if (method === 'turn/start' && first) { first = false; throw new Error('model unavailable'); } return rpc(method, params); };
+  codex.rpc = async (method, params) => {
+    if (method === 'turn/start' && first) {
+      first = false;
+      throw Object.assign(new Error('model unavailable'), { rpcCode: -32602 });
+    }
+    return rpc(method, params);
+  };
   const message = { text: 'hello', requestId: 'request-retry-0001' };
   assert.equal((await call(`/v1/threads/${id}/messages`, message)).status, 500);
   assert.equal((await call(`/v1/threads/${id}/messages`, message)).status, 200);

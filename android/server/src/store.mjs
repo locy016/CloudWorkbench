@@ -25,6 +25,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,role TEXT NOT NULL,text TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS messages_thread ON messages(threadId,created);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,state TEXT NOT NULL,turnId TEXT);
+      CREATE TABLE IF NOT EXISTS request_inputs(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,inputHash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS build_requests(requestId TEXT PRIMARY KEY, branch TEXT NOT NULL, selected TEXT,
         source TEXT NOT NULL, createdAt INTEGER NOT NULL, state TEXT NOT NULL, runId INTEGER UNIQUE, rejection INTEGER);
       CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,path TEXT NOT NULL,mime TEXT NOT NULL,created INTEGER NOT NULL);
@@ -36,6 +37,8 @@ export class Store {
     }
     if (!this.prepare('PRAGMA table_info(threads)').all().some(c => c.name === 'projectId')) this.db.exec('ALTER TABLE threads ADD COLUMN projectId TEXT;');
     if (!this.prepare('PRAGMA table_info(threads)').all().some(c => c.name === 'model')) this.db.exec('ALTER TABLE threads ADD COLUMN model TEXT;');
+    // New requests in preparation have never reached turn/start. Older records lack that guarantee.
+    this.db.exec("UPDATE requests SET state='failed' WHERE state='starting' AND id IN (SELECT id FROM request_inputs)");
     this.db.exec(`CREATE INDEX IF NOT EXISTS threads_updated_id ON threads(updated DESC,id DESC);
       CREATE INDEX IF NOT EXISTS threads_codex_id ON threads(codexId);
       CREATE INDEX IF NOT EXISTS attachments_thread ON attachments(threadId);`);
@@ -118,7 +121,7 @@ export class Store {
   deleteThreads(ids) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const remove = ['messages', 'requests', 'attachments'].map(table => this.prepare(`DELETE FROM ${table} WHERE threadId = ?`));
+      const remove = ['messages', 'requests', 'request_inputs', 'attachments'].map(table => this.prepare(`DELETE FROM ${table} WHERE threadId = ?`));
       const removeThread = this.prepare('DELETE FROM threads WHERE id = ?');
       for (const id of ids) {
         for (const statement of remove) statement.run(id);
@@ -264,8 +267,18 @@ export class Store {
       flushIntervalMs: this.flushMs, preparedStatements: this.statements.size, retainedChanges: this.changes.events.length };
   }
   messages(id) { this.flush(id); return this.prepare('SELECT id,threadId,role,text,status,created FROM (SELECT *,rowid AS seq FROM messages WHERE threadId=? ORDER BY created DESC,rowid DESC LIMIT 160) ORDER BY created,seq').all(id); }
-  request(id) { return this.prepare('SELECT * FROM requests WHERE id=?').get(id); }
-  beginRequest(id, threadId) { this.prepare('INSERT INTO requests VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,turnId=NULL').run(id, threadId, 'starting', null); }
+  request(id) {
+    return this.prepare('SELECT requests.*,inputHash FROM requests LEFT JOIN request_inputs USING(id) WHERE requests.id=?').get(id);
+  }
+  beginRequest(id, threadId, inputHash = null) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.prepare(`INSERT INTO requests(id,threadId,state) VALUES(?,?,'starting')
+        ON CONFLICT(id) DO UPDATE SET state='starting',turnId=NULL`).run(id, threadId);
+      if (inputHash) this.prepare('INSERT OR IGNORE INTO request_inputs VALUES(?,?,?)').run(id, threadId, inputHash);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
   finishRequest(id, state, turnId = null) {
     const row = this.prepare('UPDATE requests SET state=?,turnId=? WHERE id=? RETURNING threadId').get(state, turnId, id);
     if (row) this.onChange?.(row.threadId, false);

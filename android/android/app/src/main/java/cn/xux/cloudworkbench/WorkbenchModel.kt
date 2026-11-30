@@ -81,6 +81,19 @@ class WorkbenchModel internal constructor(
     var connected by mutableStateOf(false); private set
     var connecting by mutableStateOf(false); private set
     var reconnecting by mutableStateOf(false); private set
+    internal var connectionStage by mutableStateOf(ConnectionStage.Ssh); private set
+    internal var connectionFailure by mutableStateOf<String?>(null); private set
+    internal var connectionFailureAt by mutableStateOf(0L); private set
+    internal var projectsReadAt by mutableStateOf(0L); private set
+    private var retryWakeup by mutableStateOf<CompletableDeferred<Unit>?>(null)
+    internal val waitingToRetry get() = retryWakeup?.isActive == true
+    internal fun retryNow() { retryWakeup?.complete(Unit) }
+    private suspend fun waitToRetry(millis: Long) {
+        val wakeup = CompletableDeferred<Unit>()
+        retryWakeup = wakeup
+        try { withTimeoutOrNull(millis) { wakeup.await() } }
+        finally { if (retryWakeup === wakeup) retryWakeup = null }
+    }
     var busy by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     internal var serverOverview by mutableStateOf(prefs.getString(OVERVIEW_CACHE, null)?.let {
@@ -163,6 +176,7 @@ class WorkbenchModel internal constructor(
     internal val retrySubmission get() = draftRecord(draftKey).let { record ->
         record.attempt?.matches(record.messageText(), record.uploads.map { it.localId }) == true
     }
+    internal val needsReceiptCheck get() = retrySubmission && receipts[draftKey]?.state !in setOf("missing", "failed")
     internal val submissionHint get() = when {
         retrySubmission && receipts[draftKey]?.state == "missing" -> "服务器未收到，可手动重试"
         retrySubmission && receipts[draftKey]?.state == "failed" -> "任务启动失败，可手动重试"
@@ -426,6 +440,7 @@ class WorkbenchModel internal constructor(
                 throw e
             } catch (e: Exception) {
                 error = friendly(e)
+                recordConnectionFailure(e)
                 val block = sshConnectionBlock(e)
                 if (!hostOnline && updated == credentials && block != null) {
                     resetTransport()
@@ -443,7 +458,7 @@ class WorkbenchModel internal constructor(
         val candidate = newConnection()
         var installed = false
         try {
-            candidate.connect(updated)
+            candidate.connect(updated) { connectionStage = it }
             if (persistBinding) withContext(Dispatchers.IO) { vault.saveVerified(updated) }
             connection.disconnect()
             connection = candidate
@@ -451,6 +466,8 @@ class WorkbenchModel internal constructor(
             installed = true
             credentials = updated
             connected = true
+            projectsReadAt = 0L
+            connectionStage = ConnectionStage.Sync
             hostOnline = false
             overviewFresh = false
             lastOverviewCheck = null
@@ -467,6 +484,7 @@ class WorkbenchModel internal constructor(
         stopMonitoring()
         resetTransport()
         error = null
+        connectionFailure = null
     }
 
     private fun stopMonitoring() {
@@ -496,6 +514,20 @@ class WorkbenchModel internal constructor(
     private fun friendly(e: Exception): String {
         return sshConnectionBlock(e)?.message ?: (e.message ?: "连接失败").take(240)
     }
+    private fun recordConnectionFailure(e: Exception) {
+        val causes = generateSequence<Throwable>(e) { it.cause }.take(8).toList()
+        val detail = sshConnectionBlock(e)?.message ?: when {
+            causes.any { it.message.orEmpty().contains("ECONNREFUSED", true) ||
+                it.message.orEmpty().contains("connection refused", true) } -> "连接被拒绝"
+            causes.any { it is java.net.SocketTimeoutException || it.message.orEmpty().contains("timeout", true) ||
+                it.message.orEmpty().contains("timed out", true) } -> "连接超时"
+            e is GatewayException -> "网关返回 HTTP ${e.status}"
+            e is JSONException || e is GatewayPayloadException -> "网关返回的数据不完整"
+            else -> "连接未完成，请检查网络和服务状态"
+        }
+        connectionFailure = "${connectionStage.label} · $detail"
+        connectionFailureAt = System.currentTimeMillis()
+    }
     private fun monitorConnection() {
         if (!foreground || busy || connecting || connectionMonitor?.isActive == true ||
             !reconnectAutomatically || connectionBlock != null || (!connected && !configured)) return
@@ -504,6 +536,7 @@ class WorkbenchModel internal constructor(
             if (connected) resetTransport()
         }
         if (networkUnavailable) {
+            connectionStage = ConnectionStage.Network
             reconnecting = true
             return
         }
@@ -526,12 +559,14 @@ class WorkbenchModel internal constructor(
                                 val request = if (syncPending) ChangeNotice(catchUp = true) else notice
                                 refresh(request)
                                 syncPending = false
+                                if (hostOnline) connectionFailure = null
                                 if (error == syncFailure) error = null
                             } catch (e: Exception) {
                                 if (e !is JSONException && e !is GatewayPayloadException &&
                                     (e !is GatewayException || e.status == 401)
                                 ) throw e
                                 syncPending = true
+                                recordConnectionFailure(e)
                                 hostOnline = false
                                 error = syncFailure
                             }
@@ -577,11 +612,12 @@ class WorkbenchModel internal constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    recordConnectionFailure(e)
                     if (e is GatewayException && e.status == 401 && connected) {
                         // The gateway may have restarted. Open and verify a new SSH session.
                         resetTransport()
                         reconnecting = true
-                        delay(retryDelay)
+                        waitToRetry(retryDelay)
                         retryDelay = (retryDelay * 2).coerceAtMost(15000L)
                         continue
                     }
@@ -597,7 +633,7 @@ class WorkbenchModel internal constructor(
                         hostOnline = false
                         reconnecting = false
                         error = "SSH 已连接，会话数据暂不可用，正在重试"
-                        delay(retryDelay)
+                        waitToRetry(retryDelay)
                         retryDelay = (retryDelay * 2).coerceAtMost(15000L)
                         continue
                     }
@@ -605,7 +641,7 @@ class WorkbenchModel internal constructor(
                     hostOnline = false
                     reconnecting = true
                     if (connected && (!connection.connected || failures >= 2)) resetTransport()
-                    delay(retryDelay)
+                    waitToRetry(retryDelay)
                     retryDelay = (retryDelay * 2).coerceAtMost(15000L)
                 }
             }
@@ -650,6 +686,7 @@ class WorkbenchModel internal constructor(
             val availableProjects = directory.getJSONArray("projects").objects()
             if (busy || selectedId != currentId) return
             projects = availableProjects
+            projectsReadAt = System.currentTimeMillis()
             lastProjects = now
             defaultWorkspaceId = directory.optString("defaultProjectId").takeIf { advertised ->
                 availableProjects.any { it.optString("id") == advertised && !it.optBoolean("archived") }
@@ -883,20 +920,12 @@ class WorkbenchModel internal constructor(
         val id = thread.getString("id")
         threads = (listOf(thread) + threads.filter { it.optString("id") != id }).sortedByDescending { it.optLong("updated") }
         val attempt = drafts[id]?.attempt ?: return
-        if (receipt != null) {
-            if (receipt.requestId != attempt.requestId) return
-            if (receipt.state == "accepted") completeSubmission(id, attempt)
-            else {
-                receipts[id] = receipt
-                if (receipt.state in setOf("missing", "failed") && error == SUBMISSION_UNCONFIRMED) error = null
-            }
-            return
-        }
-        // Older gateways sent user messages as the only evidence of receipt.
-        val threadStatus = thread.optString("status")
-        if (threadStatus != "failed" && threadStatus != "starting" &&
-            window.any { it.optString("id") == "u-${attempt.requestId}" }) {
-            completeSubmission(id, attempt)
+        // A stored user message may predate turn/start. Preserve the attempt until a receipt arrives.
+        if (receipt == null || receipt.requestId != attempt.requestId) return
+        if (receipt.state == "accepted") completeSubmission(id, attempt)
+        else {
+            receipts[id] = receipt
+            if (receipt.state in setOf("missing", "failed") && error == SUBMISSION_UNCONFIRMED) error = null
         }
     }
     private fun action(onFailure: (String) -> Unit = { error = it }, block: suspend () -> Unit) {
@@ -1079,6 +1108,11 @@ class WorkbenchModel internal constructor(
         if (!canSendInConversation || activeThread != null || importingAttachment || dictation.stage != null) return
         val draftAtSend = draftRecord(draftKey)
         val text = draftAtSend.messageText() ?: return
+        if (needsReceiptCheck) {
+            val id = currentId ?: return
+            action { applyUpdates(readUpdates(id, foregroundRequest = true)) }
+            return
+        }
         action { submitDraft(text, draftAtSend.text) }
     }
 
@@ -1159,7 +1193,6 @@ class WorkbenchModel internal constructor(
             throw IOException(SUBMISSION_UNCONFIRMED, e)
         }
         snapshot(response)
-        if (!response.has("receipt") && drafts[id]?.attempt == attempt) completeSubmission(id, attempt)
         return requestId
     }
 

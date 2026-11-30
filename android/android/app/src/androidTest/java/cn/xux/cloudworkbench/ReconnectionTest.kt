@@ -104,6 +104,50 @@ class ReconnectionTest {
     }
 
     @Test
+    fun unknownSubmissionChecksHistoryWithoutPostingAgain() {
+        onMain {
+            model.draft = "读取项目"
+            gateway.dropNextResponse = true
+            model.send()
+        }
+        await { model.reconnecting && gateway.posted.size == 1 }
+        onMain {
+            gateway.uncertain = true
+            gateway.available = true
+            recreateModel()
+        }
+        await { model.hostOnline && model.needsReceiptCheck }
+        onMain { model.send() }
+        await { !model.busy && model.submissionHint == "受理结果未明，请核对会话" }
+        onMain {
+            assertEquals(1, gateway.posted.size)
+            assertEquals("读取项目", model.draft)
+            gateway.uncertain = false
+            model.send()
+        }
+        await { model.draft.isEmpty() }
+        onMain { assertEquals(1, gateway.posted.size) }
+    }
+
+    @Test
+    fun refusedSshShowsTheFailedStageAndCanWakeTheRetry() {
+        onMain {
+            gateway.available = false
+            recreateModel()
+        }
+        await { model.waitingToRetry }
+        onMain {
+            assertEquals("连接 SSH · 连接被拒绝", model.connectionFailure)
+            assertTrue(model.connectionFailureAt > 0L)
+            gateway.available = true
+            model.retryNow()
+            model.retryNow()
+        }
+        await { model.hostOnline && !model.reconnecting }
+        onMain { assertEquals(null, model.connectionFailure) }
+    }
+
+    @Test
     fun keepsUnreceivedDraftAndReusesRequestIdOnlyWhenUserRetries() {
         val photo = File(File(app.cacheDir, "camera").apply { mkdirs() }, "reconnect-draft.png")
         val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
@@ -519,6 +563,7 @@ class ReconnectionTest {
         var dropNextResponse = false
         var dropNextBeforeReceipt = false
         var hideReceiptMessages = false
+        var uncertain = false
         var threadStatus = "idle"
         var uploads = 0
         val posted = mutableListOf<String>()
@@ -543,7 +588,7 @@ class ReconnectionTest {
 
             override suspend fun connect(c: Credentials) {
                 connects++
-                if (!available) throw IOException("模拟网络中断")
+                if (!available) throw java.net.ConnectException("Connection refused")
                 connected = true
             }
 
@@ -584,7 +629,8 @@ class ReconnectionTest {
                         else snapshot().put("cursor", "fixture-cursor").put("hasMore", false)
                             .put("reset", "&cursor=" !in path || threadStatus == "interrupted")
                     path.substringAfter("&requestId=", "").takeIf { it.isNotEmpty() }?.let { id ->
-                        response.put("receipt", JSONObject().put("requestId", id).put("state", if (id in received) "accepted" else "missing"))
+                        response.put("receipt", JSONObject().put("requestId", id).put("state",
+                            if (uncertain) "unknown" else if (id in received) "accepted" else "missing"))
                     }
                     return response
                 }

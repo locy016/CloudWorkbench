@@ -210,11 +210,19 @@ internal suspend fun workbenchJsonCall(http: OkHttpClient, request: Request): JS
 
 internal data class ChangeNotice(val overview: Boolean = false, val threads: Set<String> = emptySet(), val catchUp: Boolean = false)
 
+internal enum class ConnectionStage(val label: String) {
+    Network("等待设备网络"), Ssh("连接 SSH"), Session("验证网关会话"), Projects("读取项目列表"), Sync("同步工作台数据")
+}
+
 internal interface WorkbenchConnection {
     val connected: Boolean
     val transfers: ConnectionTransfers? get() = null
     fun disconnect()
     suspend fun connect(c: Credentials)
+    suspend fun connect(c: Credentials, stage: (ConnectionStage) -> Unit) {
+        stage(ConnectionStage.Ssh)
+        connect(c)
+    }
     fun changes(): Flow<ChangeNotice> = flow {
         emit(ChangeNotice(catchUp = true))
         while (true) {
@@ -349,11 +357,17 @@ internal class Connection(
         }
     }
 
-    override suspend fun connect(c: Credentials) {
+    override suspend fun connect(c: Credentials) = connect(c) {}
+
+    override suspend fun connect(c: Credentials, stage: (ConnectionStage) -> Unit) {
         require(c.configured) { "请导入已授权的工作台 SSH 私钥" }
+        stage(ConnectionStage.Ssh)
         val opened = openGateway(c.privateKey)
         gateway = opened
         try {
+            stage(ConnectionStage.Session)
+            withContext(Dispatchers.IO) { opened.bearer() }
+            stage(ConnectionStage.Projects)
             workbenchJsonCall(client, endpoint("/v1/projects"))
         } catch (error: Throwable) {
             disconnect()
