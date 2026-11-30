@@ -18,11 +18,11 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 
 internal data class NewsBodyBlock(val kind: String, val text: String)
-internal data class NewsArticleBody(val blocks: List<NewsBodyBlock>, val truncated: Boolean, val language: String?)
+internal data class NewsArticleBody(val blocks: List<NewsBodyBlock>, val truncated: Boolean, val language: String?, val title: String? = null)
 
 @Composable
 internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: Boolean, initialOriginal: Boolean,
-    onClose: () -> Unit) {
+    citation: SearchArticleRef? = null, onClose: () -> Unit) {
     val id = article.readerId
     var body by remember(article) { mutableStateOf(feed.cachedArticle(id)) }
     var error by remember(article) { mutableStateOf<String?>(null) }
@@ -34,7 +34,8 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
     val target = feed.translations.preferredLanguage
     val content = body?.blocks.orEmpty()
     val canTranslate = (body?.language ?: article.language) == "en"
-    val titleChunks = remember(article.title) { newsParagraphChunks(article.title) }
+    val originalTitle = body?.title ?: article.title
+    val titleChunks = remember(originalTitle) { newsParagraphChunks(originalTitle) }
     LaunchedEffect(id, connected, retry) {
         if (body != null) return@LaunchedEffect
         error = when {
@@ -42,16 +43,16 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
             !connected -> "连接云端后可读取正文"
             else -> {
                 try {
-                    body = feed.readArticle(id)
+                    body = feed.readArticle(id, citation)
                     null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     when ((e as? GatewayException)?.status) {
-                        404 -> "请刷新资讯后重新打开正文"
+                        404 -> if (citation == null) "请刷新资讯后重新打开正文" else "引用已过期，请重新打开来源"
                         429 -> "正文请求较多，请稍后重试"
                         401, 403 -> "SSH 授权未通过，请重新连接"
-                        else -> "暂时无法读取正文，可打开原网页"
+                        else -> if (citation != null) e.message ?: "网关未能读取原文" else "暂时无法读取正文，可打开原网页"
                     }
                 }
             }
@@ -79,65 +80,71 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize().testTag("newsReader"), color = MaterialTheme.colorScheme.surface) {
-            Column {
-                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回资讯") }
-                    Text("资讯正文",
-                        Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                    if (canTranslate) TextButton(onClick = { showOriginal = !showOriginal },
-                        modifier = Modifier.testTag("toggleNewsReaderLanguage")) {
-                        Text(if (showOriginal) "查看译文" else "查看原文", maxLines = 1)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val panel = if (citation == null) Modifier.fillMaxSize() else
+                Modifier.padding(12.dp).widthIn(max = 850.dp).fillMaxWidth().fillMaxHeight(.91f)
+            Surface(panel.testTag("newsReader"), color = MaterialTheme.colorScheme.surface,
+                shape = if (citation == null) androidx.compose.ui.graphics.RectangleShape
+                    else androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (citation == null) "返回资讯" else "返回引用来源") }
+                        Text(if (citation == null) "资讯正文" else "来源原文",
+                            Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                        if (canTranslate) TextButton(onClick = { showOriginal = !showOriginal },
+                            modifier = Modifier.testTag("toggleNewsReaderLanguage")) {
+                            Text(if (showOriginal) "查看译文" else "查看原文", maxLines = 1)
+                        }
+                        if (citation == null) article.link?.let { OpenNewsOriginalLink(it) }
                     }
-                    article.link?.let { OpenNewsOriginalLink(it) }
-                }
-                HorizontalDivider(color = Outline)
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("newsReaderContent"),
-                    state = listState,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    contentPadding = PaddingValues(horizontal = LocalPagePadding.current, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    item {
-                        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val title = if (canTranslate && !showOriginal) feed.translations.get(article, target)?.title
-                                ?: feed.translations.paragraph(titleChunks, target) else null
-                            Text(title ?: article.title, Modifier.testTag("newsReaderTitle"), style = MaterialTheme.typography.headlineSmall)
-                            val date = article.time?.take(16)?.replace('T', ' ')?.let { "$it UTC" }
-                            Text(listOfNotNull(article.publisher, date).joinToString(" · "), color = Muted)
-                            if (body != null && canTranslate && !showOriginal) {
-                                Text("机器翻译 · ${newsLanguages.getValue(target)}，译文随阅读加载", color = Muted,
-                                    style = MaterialTheme.typography.bodySmall)
-                                if (translationError && connected) TextButton(onClick = { translationRetry++ }) { Text("重试翻译") }
-                            }
-                            error?.let { message ->
-                                Text(message, Modifier.testTag("newsReaderError"), color = Amber)
-                                if (id != null && connected) TextButton(onClick = { error = null; retry++ }) { Text("重试正文") }
-                            }
-                            if (error == null && body == null) {
-                                Text("正在通过 SSH 获取原文…", color = Muted)
-                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                    HorizontalDivider(color = Outline)
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("newsReaderContent"),
+                        state = listState,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentPadding = PaddingValues(horizontal = LocalPagePadding.current, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item {
+                            Column(Modifier.widthIn(max = 720.dp).fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val title = if (canTranslate && !showOriginal) feed.translations.get(article, target)?.title
+                                    ?: feed.translations.paragraph(titleChunks, target) else null
+                                Text(title ?: originalTitle, Modifier.testTag("newsReaderTitle"), style = MaterialTheme.typography.headlineSmall)
+                                val date = article.time?.take(16)?.replace('T', ' ')?.let { "$it UTC" }
+                                Text(listOfNotNull(article.publisher, date).joinToString(" · "), color = Muted)
+                                if (body != null && canTranslate && !showOriginal) {
+                                    Text("机器翻译 · ${newsLanguages.getValue(target)}，译文随阅读加载", color = Muted,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    if (translationError && connected) TextButton(onClick = { translationRetry++ }) { Text("重试翻译") }
+                                }
+                                error?.let { message ->
+                                    Text(message, Modifier.testTag("newsReaderError"), color = Amber)
+                                    if (id != null && connected) TextButton(onClick = { error = null; retry++ }) { Text("重试正文") }
+                                }
+                                if (error == null && body == null) {
+                                    Text("正在通过 SSH 获取原文…", color = Muted)
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                }
                             }
                         }
-                    }
-                    itemsIndexed(content) { index, block ->
-                        val chunks = remember(block.text) { newsParagraphChunks(block.text) }
-                        val translated = if (canTranslate && !showOriginal) feed.translations.paragraph(chunks, target)
-                            ?.takeUnless { it == chunks.joinToString(" ") } else null
-                        Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().then(
-                            if (index == content.lastIndex) Modifier.testTag("newsReaderLastBlock") else Modifier
-                        )) {
-                            SelectionContainer {
-                                val style = if (block.kind == "heading") MaterialTheme.typography.titleMedium
-                                    else MaterialTheme.typography.bodyLarge
-                                val prefix = if (block.kind == "bullet") "• " else ""
-                                Text(prefix + (translated ?: block.text), Modifier.testTag(
-                                    if (translated == null) "newsReaderBlock" else "newsReaderTranslatedBlock"), style = style)
+                        itemsIndexed(content) { index, block ->
+                            val chunks = remember(block.text) { newsParagraphChunks(block.text) }
+                            val translated = if (canTranslate && !showOriginal) feed.translations.paragraph(chunks, target)
+                                ?.takeUnless { it == chunks.joinToString(" ") } else null
+                            Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().then(
+                                if (index == content.lastIndex) Modifier.testTag("newsReaderLastBlock") else Modifier
+                            )) {
+                                SelectionContainer {
+                                    val style = if (block.kind == "heading") MaterialTheme.typography.titleMedium
+                                        else MaterialTheme.typography.bodyLarge
+                                    val prefix = if (block.kind == "bullet") "• " else ""
+                                    Text(prefix + (translated ?: block.text), Modifier.testTag(
+                                        if (translated == null) "newsReaderBlock" else "newsReaderTranslatedBlock"), style = style)
+                                }
                             }
                         }
-                    }
-                    if (body?.truncated == true) item {
-                        Text("正文较长，余下内容可在原网页阅读。", Modifier.widthIn(max = 720.dp).fillMaxWidth(), color = Amber)
+                        if (body?.truncated == true) item {
+                            Text(if (citation == null) "正文较长，余下内容可在原网页阅读。" else "此页内容较长，已显示网关提取的部分。", Modifier.widthIn(max = 720.dp).fillMaxWidth(), color = Amber)
+                        }
                     }
                 }
             }

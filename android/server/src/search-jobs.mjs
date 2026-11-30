@@ -16,7 +16,7 @@ export class SearchJobs {
   get(id) {
     const row = this.store.prepare('SELECT * FROM search_jobs WHERE id=?').get(id);
     if (!row) throw failure(404, '搜索任务不存在');
-    return { ...row, result: row.result && JSON.parse(row.result) };
+    return { ...row, progress: this.active.get(id)?.live, result: row.result && JSON.parse(row.result) };
   }
   start(input) {
     let { id, question, parent = null } = input ?? {};
@@ -41,8 +41,18 @@ export class SearchJobs {
     this.store.prepare("INSERT INTO search_jobs(id,question,parent,state) VALUES(?,?,?,'starting')").run(id, question, parent);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(240000)]);
-    const progress = state => {
-      if (!signal.aborted) this.store.prepare('UPDATE search_jobs SET state=? WHERE id=?').run(state, id);
+    let phase = 'starting';
+    const live = { queries: [], excerpts: [], total: 0, completed: 0 };
+    const progress = (state, detail = {}) => {
+      if (signal.aborted) return;
+      if (phase !== state) {
+        this.store.prepare('UPDATE search_jobs SET state=? WHERE id=?').run(state, id);
+        phase = state;
+      }
+      if (detail.queries?.length) live.queries = [...new Set([...live.queries, ...detail.queries])].slice(-8);
+      if (detail.total !== undefined) live.total = detail.total;
+      if (detail.completed !== undefined) live.completed = detail.completed;
+      if (detail.excerpt) live.excerpts.push(detail.excerpt);
     };
     const promise = Promise.resolve().then(() => this.run({ question, prior }, signal, progress))
       .then(result => {
@@ -52,7 +62,7 @@ export class SearchJobs {
         if (!controller.signal.aborted) this.store.prepare("UPDATE search_jobs SET state='failed',error=? WHERE id=?")
           .run(signal.aborted ? '检索超时，请重试' : '未能生成有效的联网搜索结果，请重试', id);
       }).finally(() => this.active.delete(id));
-    this.active.set(id, { controller, promise });
+    this.active.set(id, { controller, promise, live });
     return this.get(id);
   }
   cancel(id) {

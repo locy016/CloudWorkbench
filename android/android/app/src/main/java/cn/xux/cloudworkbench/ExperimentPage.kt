@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -49,7 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-@Composable internal fun ExperimentPage(search: ExperimentSearch, online: Boolean, openMenu: () -> Unit) {
+@Composable internal fun ExperimentPage(search: ExperimentSearch, newsFeed: NewsFeed, online: Boolean, openMenu: () -> Unit) {
     val job = search.job
     val id = job?.optString("id")
     val state = job?.optString("state")
@@ -62,14 +61,16 @@ import org.json.JSONObject
     }.orEmpty()
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
     var topicDetail by rememberSaveable { mutableStateOf<String?>(null) }
-    var reportOpen by rememberSaveable { mutableStateOf(false) }
-    var openOnCompletion by rememberSaveable { mutableStateOf<String?>(null) }
+    var reportOpen by rememberSaveable { mutableStateOf(active) }
     var source by rememberSaveable { mutableStateOf<String?>(null) }
+    var sourceJobId by rememberSaveable { mutableStateOf<String?>(null) }
     val query = if (active) job.optString("question") else draft ?: "AI时事"
     val lastQuestion = job?.optString("question").orEmpty()
     val openExisting = !active && result != null && (query.isBlank() || query.trim() == lastQuestion.trim())
+    val revisit = !active && state in setOf("failed", "cancelled") && query.isBlank()
     val primaryLabel = when {
-        active -> "取消搜索"
+        active -> "查看进度"
+        revisit -> "查看任务"
         openExisting -> "打开结果"
         else -> "搜索"
     }
@@ -78,33 +79,12 @@ import org.json.JSONObject
     val reportBackdrop = rememberSearchBackdrop()
     LaunchedEffect(id, online, search.cancelPending) { if (online && id != null) search.observe(id) }
     LaunchedEffect(online) { if (online) search.watchTopics() }
-    LaunchedEffect(id, state) {
-        if (active && id != null) openOnCompletion = id
-        if (state == "done" && openOnCompletion == id) {
-            reportOpen = true
-            openOnCompletion = null
-        }
-    }
     fun submit(follow: Boolean, question: String = query) {
         focus.clearFocus()
         topicDetail = null
         search.start(question, follow)
-        openOnCompletion = search.job?.optString("id")
         draft = ""
-        reportOpen = false
-    }
-    val status = when {
-        !online && active -> "连接恢复后将续接此任务"
-        !online -> "连接服务器后可搜索"
-        search.cancelPending -> "正在确认取消"
-        search.notice != null -> search.notice
-        state == "loading" -> "正在读取原问题"
-        state == "failed" -> job.optString("error", "检索失败")
-        state == "cancelled" -> "搜索已取消"
-        state == "checking" -> "正在核验引用"
-        state == "searching" -> "正在检索网页"
-        active -> "正在启动检索"
-        else -> null
+        reportOpen = true
     }
     val covered = reportOpen || topicDetail != null || source != null
     val stageBlur by animateDpAsState(if (covered) (if (reportOpen) 3.dp else 10.dp) else 0.dp, tween(230), label = "阅读景深")
@@ -153,13 +133,12 @@ import org.json.JSONObject
                             unfocusedIndicatorColor = Color.Transparent, cursorColor = Color.White))
                     if (state == "done" && !openExisting && !draft.isNullOrBlank()) TextButton({ submit(true) }, enabled = online, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("追问") }
                     Button(onClick = {
-                        when {
-                            active -> search.cancel()
-                            openExisting -> { focus.clearFocus(); reportOpen = true }
-                            else -> submit(false)
-                        }
+                        if (active || revisit || openExisting) {
+                            focus.clearFocus()
+                            reportOpen = true
+                        } else submit(false)
                     },
-                        enabled = if (active) !search.cancelPending else openExisting || (online && query.isNotBlank()),
+                        enabled = active || revisit || openExisting || (online && query.isNotBlank()),
                         colors = ButtonDefaults.buttonColors(disabledContainerColor = Color(0x554B82BD),
                             disabledContentColor = Color(0xFFB9D2EA)),
                         shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
@@ -169,14 +148,13 @@ import org.json.JSONObject
                     }
                 }
             }
-            if (status != null || (!active && job != null && !job.isNull("parent")))
+            if ((!online && !active) || (!active && job != null && !job.isNull("parent")))
                 Row(Modifier.padding(top = 7.dp).background(Color.White.copy(alpha = .68f), CircleShape)
                     .padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (active) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                status?.let { Text(it, color = Ink, style = MaterialTheme.typography.labelMedium) }
+                if (!online && !active) Text("连接服务器后可搜索", color = Ink, style = MaterialTheme.typography.labelMedium)
                 if (!active && job != null && !job.isNull("parent")) TextButton({
-                    search.previous(); openOnCompletion = search.job?.optString("id")
+                    search.previous(); reportOpen = true
                 }, enabled = online) { Text("返回原问题") }
             }
         }
@@ -189,10 +167,15 @@ import org.json.JSONObject
             }
         }
     }
-    ReadingWindow(result.takeIf { reportOpen }, "搜索结果", "关闭结果", source != null, { reportOpen = false }, reportBackdrop) { report ->
-        SearchReport(report, lastQuestion) { source = it.toString() }
-        TextButton({ submit(false, lastQuestion) }, enabled = online && !active && lastQuestion.isNotBlank()) {
-            Text("重新检索此问题")
+    ReadingWindow(job.takeIf { reportOpen }, "搜索结果", "关闭结果", source != null, { reportOpen = false },
+        reportBackdrop, scrollKey = id) { snapshot ->
+        val question = snapshot.optString("question")
+        val report = snapshot.optJSONObject("result")
+        if (snapshot.optString("state") == "done" && report != null) {
+            SearchReport(report, question) { sourceJobId = snapshot.getString("id"); source = it.toString() }
+            TextButton({ submit(false, question) }, enabled = online && question.isNotBlank()) { Text("重新检索此问题") }
+        } else {
+            SearchProcess(snapshot, online, search.cancelPending, search.notice, search::cancel)
         }
     }
     ReadingWindow(topicDetail, "热点选题", "关闭话题", source != null, { topicDetail = null }) { raw ->
@@ -204,13 +187,13 @@ import org.json.JSONObject
         HorizontalDivider(color = Outline)
         Text("延伸提问", fontWeight = FontWeight.Bold, color = Muted)
         TextButton({ submit(false, item.getString("hint")) }, enabled = online && !active) { Text(item.getString("hint")) }
-        TextButton({ source = raw }) { Text("查看来源  ·  " + item.getString("url").toUri().host.orEmpty()) }
+        TextButton({ sourceJobId = null; source = raw }) { Text("查看来源  ·  " + item.getString("url").toUri().host.orEmpty()) }
     }
-    SourceDetail(source) { source = null }
+    SourceDetail(source, sourceJobId, newsFeed, online) { source = null }
 }
 
 @Composable private fun <T : Any> ReadingWindow(item: T?, label: String, dismissLabel: String, covered: Boolean,
-    dismiss: () -> Unit, frost: SearchBackdrop? = null, content: @Composable ColumnScope.(T) -> Unit) {
+    dismiss: () -> Unit, frost: SearchBackdrop? = null, scrollKey: String? = null, content: @Composable ColumnScope.(T) -> Unit) {
     var previous by remember { mutableStateOf<T?>(null) }
     val motion = remember { Animatable(0f) }
     SideEffect { if (item != null) previous = item }
@@ -247,7 +230,8 @@ import org.json.JSONObject
                             IconButton(dismiss) { Icon(Icons.Outlined.Close, dismissLabel) }
                         }
                         HorizontalDivider(color = Color.White.copy(alpha=.76f))
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
+                        val scroll = key(scrollKey) { rememberScrollState() }
+                        Column(Modifier.verticalScroll(scroll).padding(vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)) { content(displayed) }
                     }
                 }
@@ -333,10 +317,9 @@ import org.json.JSONObject
     }
 }
 
-@Composable private fun SourceDetail(raw: String?, close: () -> Unit) {
-    val uri = LocalUriHandler.current
-    var error by remember(raw) { mutableStateOf(false) }
-    ReadingWindow(raw, "引用来源", "关闭来源", false, close) { value ->
+@Composable private fun SourceDetail(raw: String?, jobId: String?, feed: NewsFeed, online: Boolean, close: () -> Unit) {
+    var readerOpen by rememberSaveable(raw) { mutableStateOf(false) }
+    ReadingWindow(raw, "引用来源", "关闭来源", readerOpen, close) { value ->
         val item = remember(value) { JSONObject(value) }
         DeskHeading(item.getString("title"))
         val matched = item.optString("status") == "matched"
@@ -355,11 +338,21 @@ import org.json.JSONObject
             if (matched) append(passage?.optString("after").orEmpty())
         }, fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)
         Text(item.getString("url"), color = Muted, style = MaterialTheme.typography.bodySmall)
-        if (error) Text("设备无法打开此地址", color = Muted)
         Row {
             TextButton(close) { Text("关闭") }
-            TextButton({ runCatching { uri.openUri(item.getString("url")) }.onFailure { error = true } },
+            TextButton({ readerOpen = true },
                 enabled = item.getString("url").startsWith("https://")) { Text("打开原文") }
         }
     }
+    if (readerOpen && raw != null) {
+        val article = remember(raw) {
+            val item = JSONObject(raw)
+            val address = item.getString("url")
+            NewsArticle(item.getString("title"), address.toUri().host.orEmpty(), null, null, null,
+                address, null, address)
+        }
+        NewsArticleReader(article, feed, online, initialOriginal = true,
+            citation = SearchArticleRef(article.link!!, jobId)) { readerOpen = false }
+    }
+
 }

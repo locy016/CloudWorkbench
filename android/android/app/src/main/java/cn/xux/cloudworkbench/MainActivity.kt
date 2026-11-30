@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
                                 WorkbenchPage.Cloud -> Dashboard(vm)
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
                                 WorkbenchPage.Chronicle -> pageState.SaveableStateProvider("chronicle") { ChroniclePage() }
-                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiment-search") { ExperimentPage(vm.search, vm.serverDataConnected) { menuOpen = true } }
+                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiment-search") { ExperimentPage(vm.search, vm.newsFeed, vm.serverDataConnected) { menuOpen = true } }
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
                                 WorkbenchPage.Browse -> Unit
                             }

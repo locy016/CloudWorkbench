@@ -130,7 +130,7 @@ function bodyFromHtml(html, expectedTitle, trustedTitle = null) {
   const { document } = parseHTML(html);
   const titles = [trustedTitle, document.querySelector('meta[property="og:title"]')?.getAttribute('content'),
     document.querySelector('h1')?.textContent, document.title].map(text);
-  if (!titles.some(title => titleMatches(expectedTitle, title))) throw unavailable();
+  if (expectedTitle != null && !titles.some(title => titleMatches(expectedTitle, title))) throw unavailable();
   document.querySelectorAll(cleanup).forEach(node => node.remove());
   if (trustedTitle) return extractBlocks(document);
   const primary = document.querySelector('.govuk-govspeak, .field--name-body, #contentarea, .ecl-editorial-article');
@@ -143,6 +143,23 @@ function bodyFromHtml(html, expectedTitle, trustedTitle = null) {
   const cleaned = parseHTML(article.content).document;
   cleaned.querySelectorAll(cleanup).forEach(node => node.remove());
   return extractBlocks(cleaned);
+}
+
+export async function readCitation(url, { lookup, load = readPage }) {
+  const html = await load(url, { hosts: [url.hostname], lookup });
+  const { document } = parseHTML(html);
+  const title = text(document.querySelector('h1')?.textContent || document.title);
+  let content = bodyFromHtml(html, null);
+  if (!content) {
+    document.querySelectorAll(cleanup).forEach(node => node.remove());
+    content = extractBlocks(document.querySelector('article,main') ?? document.body);
+  }
+  if (!content) throw unavailable('未能从网页提取可阅读的正文。');
+  const sample = content.blocks.slice(0, 12).map(b => b.text).join(' ');
+  const declared = document.documentElement?.getAttribute('lang')?.toLowerCase().split(/[-_]/)[0];
+  const language = declared || (/\b(?:the|with|from|which|this|that|and|are)\b/gi.test(sample) &&
+    !/[\u3400-\u9fff]{4}/u.test(sample) ? 'en' : null);
+  return { ...content, title, language };
 }
 
 function commissionDocument(url) {

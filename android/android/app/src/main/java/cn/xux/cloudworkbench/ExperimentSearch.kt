@@ -90,10 +90,10 @@ internal class ExperimentSearch(private val prefs: SharedPreferences, private va
                 check(value.getString("id") == id)
                 notice = null
                 if (value.getString("state") in searchTerminalStates) cancelPending = false
-                save(value)
+                if (value.toString() != local.toString()) save(value)
                 if (value.getString("state") in searchTerminalStates) return
                 retry = 1000L
-                if (!cancelPending) delay(1200)
+                if (!cancelPending) delay(if (value.optString("state") == "searching") 800 else 450)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

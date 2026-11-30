@@ -607,3 +607,13 @@ test('server-selected full access applies to new and resumed conversations', asy
     assert.equal(params.cwd, '/test/work');
   }
 });
+
+test('search original reader requires SSH and a URL present in the chosen report', async t => {
+  const { call, store } = await fixture(t, { sshMobile: req => req.headers.authorization === 'SSH test' ? 'device' : null });
+  const jobId = '22da8910-8945-4e65-9949-477e22991e82';
+  store.prepare("INSERT INTO search_jobs(id,question,state,result) VALUES(?,?,'done',?)")
+    .run(jobId, 'Question', JSON.stringify({ sources: [{url:'https://example.org/cited'}] }));
+  const body = { jobId, url: 'https://example.org/another' };
+  assert.equal((await call('/v1/search/article', body)).status, 401);
+  assert.equal((await call('/v1/search/article', body, {Authorization:'SSH test'})).status, 404);
+});

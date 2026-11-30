@@ -45,6 +45,11 @@ class SearchAcceptanceTest {
             assertTrue(vm.search.job?.optString("error"), vm.search.job?.optString("state") in states)
         }
         submit("用两列对比 SQLite 和 PostgreSQL 的进程架构，仅比较一个维度，各引用一段官方原文。", "搜索")
+        compose.onNodeWithContentDescription("关闭结果").assertIsDisplayed()
+        compose.onNodeWithText("取消搜索").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭结果").performClick()
+        compose.onNodeWithText("查看进度").performClick()
+        compose.onNodeWithContentDescription("关闭结果").assertIsDisplayed()
         waitFor("starting", "searching")
         val first = vm.search.job!!.getString("id")
         compose.runOnIdle { vm.disconnect() }
@@ -56,7 +61,14 @@ class SearchAcceptanceTest {
         assertEquals("comparison", result.getString("kind"))
         assertTrue(result.getJSONArray("columns").length() >= 2)
         compose.onAllNodesWithTag("source-reference").onFirst().performScrollTo().performClick()
-        compose.onNodeWithText("打开原文").assertIsEnabled()
+        compose.onNodeWithText("打开原文").performClick()
+        compose.onNodeWithText("来源原文").assertIsDisplayed()
+        compose.waitUntil(45000) { compose.onAllNodesWithTag("newsReaderBlock").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("toggleNewsReaderLanguage").performClick()
+        compose.waitUntil(90000) { compose.onAllNodesWithTag("newsReaderTranslatedBlock").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("toggleNewsReaderLanguage").performClick()
+        compose.onNodeWithContentDescription("返回引用来源").performClick()
+        compose.onNodeWithContentDescription("关闭来源").assertIsDisplayed()
         compose.onNodeWithText("关闭").performClick()
         compose.onNodeWithContentDescription("关闭结果").performClick()
         compose.onNodeWithTag("searchQuery").performTextReplacement(vm.search.job!!.getString("question"))

@@ -41,7 +41,10 @@ export async function generate(input, signal, progress, instructions = prompt, o
         let event;
         try { event = JSON.parse(line); } catch { return; }
         if (event.item?.type === 'web_search') {
-          if (!searched) progress('searching');
+          const { query, action } = event.item;
+          const queries = [query, action?.query, ...(Array.isArray(action?.queries) ? action.queries : [])]
+            .filter(q => typeof q === 'string' && q.trim()).map(q => q.trim().slice(0, 300));
+          progress('searching', { queries });
           searched ||= event.type === 'item.completed';
         }
         if (event.type === 'item.completed' && event.item?.type === 'agent_message') answer = event.item.text;
@@ -71,7 +74,7 @@ function validText(value, maximum) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= maximum;
 }
 
-export async function checkResult(result, signal, load = pageText) {
+export async function checkResult(result, signal, load = pageText, progress) {
   const { title, kind, columns, rows, sources } = result;
   if (!validText(title, 240) || !['answer', 'comparison'].includes(kind) || !Array.isArray(columns) ||
       columns.length > 4 || columns.some(c => !validText(c, 120)) || (kind === 'comparison' ? columns.length < 2 : columns.length !== 0) ||
@@ -88,44 +91,56 @@ export async function checkResult(result, signal, load = pageText) {
         row.cells.some(cell => !validText(cell.text, 1500) || !Array.isArray(cell.refs) || cell.refs.length > 16 ||
         cell.refs.some(ref => !ids.has(ref)))) throw new Error('搜索结果包含无效的引用或栏目');
   }
-  const checked = await verifySources(sources, signal, load);
+  let completed = 0;
+  progress?.('checking', { total: sources.length, completed });
+  const checked = await verifySources(sources, signal, load, source => {
+    progress?.('checking', { completed: ++completed, excerpt: source.status === 'matched'
+      ? { title: source.title, quote: source.passage.hit, url: source.url } : null });
+  });
   return { title, kind, columns, rows, sources: checked };
 }
 
-export async function verifySources(sources, signal, load = pageText) {
+export async function verifySources(sources, signal, load = pageText, onChecked) {
   const pages = new Map();
-  const checked = [];
-  // Limit outbound requests, including repeated quotations from a single page.
-  for (let i = 0; i < sources.length; i += 3) {
-    signal.throwIfAborted();
-    checked.push(...await Promise.all(sources.slice(i, i + 3).map(async source => {
-      let url;
-      try { url = checkUrl(source.url, true); url.hash = ''; } catch {
-        return { ...source, url: '', status: 'unavailable', reason: '来源地址未通过公开 HTTPS 网页检查。' };
-      }
-      if (!pages.has(url.href)) {
-        pages.set(url.href, load(url).then(text => ({ text })).catch(error => ({
-          reason: error?.readReason || (error?.code === 'ABORT_ERR' ? '读取来源网页超过 8 秒。' : '服务器未能取得来源网页正文。')
-        })));
-      }
-      const { text, reason } = await pages.get(url.href);
-      if (!text) return { ...source, status: 'unavailable', reason: reason || '该网页没有可读取的正文。' };
-      const quote = normalized(source.quote);
-      const start = text.indexOf(quote);
-      if (quote.length < 12 || start < 0) return { ...source, status: 'unmatched',
-        reason: quote.length < 12 ? '摘录不足 12 个字符，无法可靠定位。' : '已读取网页，但正文中未找到下面这段连续文字。' };
-      const end = start + quote.length;
-      return { ...source, status: 'matched', passage: {
-        before: text.slice(Math.max(0, start - 64), start), hit: text.slice(start, end), after: text.slice(end, end + 64)
-      } };
-    })));
+  async function verify(source) {
+    let url;
+    try { url = checkUrl(source.url, true); url.hash = ''; } catch {
+      return { ...source, url: '', status: 'unavailable', reason: '来源地址未通过公开 HTTPS 网页检查。' };
+    }
+    if (!pages.has(url.href)) {
+      pages.set(url.href, load(url).then(text => ({ text })).catch(error => ({
+        reason: error?.readReason || (error?.code === 'ABORT_ERR' ? '读取来源网页超过 8 秒。' : '服务器未能取得来源网页正文。')
+      })));
+    }
+    const { text, reason } = await pages.get(url.href);
+    if (!text) return { ...source, status: 'unavailable', reason: reason || '该网页没有可读取的正文。' };
+    const quote = normalized(source.quote);
+    const start = text.indexOf(quote);
+    if (quote.length < 12 || start < 0) return { ...source, status: 'unmatched',
+      reason: quote.length < 12 ? '摘录不足 12 个字符，无法可靠定位。' : '已读取网页，但正文中未找到下面这段连续文字。' };
+    const end = start + quote.length;
+    return { ...source, status: 'matched', passage: {
+      before: text.slice(Math.max(0, start - 64), start), hit: text.slice(start, end), after: text.slice(end, end + 64)
+    } };
   }
+  const checked = new Array(sources.length);
+  let next = 0;
+  async function worker() {
+    while (next < sources.length) {
+      signal.throwIfAborted();
+      const index = next++;
+      const source = await verify(sources[index]);
+      signal.throwIfAborted();
+      checked[index] = source;
+      onChecked?.(source);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, sources.length) }, worker));
   signal.throwIfAborted();
   return checked;
 }
 
 export async function runSearch(input, signal, progress) {
   const result = await generate(input, signal, progress);
-  progress('checking');
-  return checkResult(result, signal);
+  return checkResult(result, signal, pageText, progress);
 }

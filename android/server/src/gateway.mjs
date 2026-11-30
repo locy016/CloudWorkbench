@@ -6,7 +6,8 @@ import { pageLimit } from './cursors.mjs';
 import { configureHttpTransport, respondJson } from './http-transport.mjs';
 import { privateLoopback } from './mobile-session.mjs';
 import { exchangeRates } from './exchange-rates.mjs';
-import { newsSourceCatalog } from './news-sources.mjs';
+import { newsSourceCatalog, checkUrl, publicLookup } from './news-sources.mjs';
+import { readCitation } from './news-reader.mjs';
 import { codexModels } from './models.mjs';
 import { buildStatus, isId, requestPattern } from './build-status.mjs';
 import { releaseRunId } from './release-approvals.mjs';
@@ -114,6 +115,21 @@ export class Gateway {
         if (!subject) throw fail(401, '智能搜索需要 SSH 连接');
         if (url.search) throw fail(400, '搜索接口不接受查询参数');
         if (req.method === 'GET' && path === '/v1/search/topics') return respond(200, this.topicDesk.snapshot());
+        if (req.method === 'POST' && path === '/v1/search/article') {
+          const { jobId, url: address } = await this.body(req, 5000);
+          if (typeof address !== 'string' || (jobId != null && typeof jobId !== 'string'))
+            throw fail(400, '来源标识无效');
+          const sources = jobId == null ? this.topicDesk.snapshot().topics : this.search.get(jobId).result?.sources;
+          if (!sources?.some(source => source.url === address)) throw fail(404, '这条引用已不在当前检索记录中');
+          let target;
+          try { target = checkUrl(address, true); } catch { throw fail(400, '来源地址不可读取'); }
+          try {
+            const content = await readCitation(target, { lookup: publicLookup });
+            return respond(200, { id: address, ...content });
+          } catch (error) {
+            throw fail(503, error.readReason || '网关暂未取得这篇原文，请稍后重试');
+          }
+        }
         if (req.method === 'POST' && path === '/v1/search') return respond(202, this.search.start(await this.body(req, 12000)));
         const match = /^\/v1\/search\/([a-f0-9-]{36})(\/cancel)?$/.exec(path);
         if (match && !match[2] && req.method === 'GET') return respond(200, this.search.get(match[1]));

@@ -61,10 +61,10 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
     val haloRadius = with(LocalDensity.current) { 2.6.dp.toPx() }
     val glyphGlow = TextStyle(shadow = Shadow(Color(0xB855CFFF), Offset.Zero, haloRadius))
     FrostedPane(backdrop, modifier, lightFrost = true) {
-        Column(Modifier.padding(horizontal = 15.dp, vertical = if (compact) 5.dp else 12.dp)) {
+        Column(Modifier.padding(horizontal = 15.dp, vertical = if (compact) 4.dp else 6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("热点选题", Modifier.weight(1f), style = glyphGlow, fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compact) 17.sp else 22.sp, color = Color.White)
+                    fontSize = if (compact) 15.sp else 17.sp, color = Color.White)
                 AnimatedContent(update, label = "话题更新状态") { value ->
                     if (value.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -73,7 +73,7 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
                     }
                 }
             }
-            Spacer(Modifier.height(if (compact) 5.dp else 14.dp))
+            Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
             HorizontalDivider(color = Color(0x5578B7DF), thickness = 0.7.dp)
             if (topics.isEmpty()) {
                 Text(if (!online) "连接后可获取话题" else if (status == "unavailable") "暂未取得可核验的话题"
@@ -84,11 +84,11 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val width = when {
                     topics.size == 1 -> maxWidth
-                    maxWidth >= 780.dp -> maxWidth * .39f
-                    maxWidth >= 520.dp -> maxWidth * .46f
-                    else -> maxWidth * .80f
+                    maxWidth >= 780.dp -> maxWidth * .235f
+                    maxWidth >= 520.dp -> maxWidth * .30f
+                    else -> maxWidth * .55f
                 }
-                HorizontalPager(pager, pageSize = PageSize.Fixed(width), pageSpacing = 10.dp,
+                HorizontalPager(pager, pageSize = PageSize.Fixed(width), pageSpacing = 8.dp,
                     key = { urls[it] }, modifier = Modifier.fillMaxWidth()) { index ->
                     val topic = topics[index]
                     val interaction = remember { MutableInteractionSource() }
@@ -104,22 +104,22 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
                         .drawBehind {
                             drawLine(Color(0x447CB2D0), Offset(size.width, 12.dp.toPx()),
                                 Offset(size.width, size.height - 8.dp.toPx()), 1.dp.toPx())
-                        }.padding(top = if (compact) 7.dp else 16.dp, end = 14.dp, bottom = 8.dp)) {
+                        }.padding(top = if (compact) 3.dp else 5.dp, end = 8.dp, bottom = 3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(Modifier.size(5.dp).background(ice, CircleShape))
-                            Text(topic.getString("category"), color = ice, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(topic.getString("category"), color = ice, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
                             Text(topic.getString("url").toUri().host.orEmpty().removePrefix("www."),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary,
-                                fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                fontSize = 10.sp, lineHeight = 14.sp, fontFamily = FontFamily.Monospace)
                         }
-                        Spacer(Modifier.height(if (compact) 3.dp else 8.dp))
+                        Spacer(Modifier.height(if (compact) 1.dp else 3.dp))
                         Text(topic.getString("headline"), style = glyphGlow, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            fontSize = if (compact) 16.sp else 20.sp, lineHeight = if (compact) 21.sp else 27.sp,
+                            fontSize = if (compact) 14.sp else 15.sp, lineHeight = if (compact) 18.sp else 20.sp,
                             fontWeight = FontWeight.Medium, color = Color.White)
                     }
                 }
             }
-            if (topics.size > 1) Canvas(Modifier.padding(top = if (compact) 0.dp else 6.dp)
+            if (topics.size > 1) Canvas(Modifier.padding(top = if (compact) 0.dp else 2.dp)
                 .width(56.dp).height(3.dp)) {
                 // Measure the last visible viewport rather than the last story on wide screens.
                 val info = pager.layoutInfo

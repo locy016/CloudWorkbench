@@ -28,7 +28,7 @@ test('reconnect, repeated submit and cancel preserve identity and follow-up cont
   const calls = [];
   const jobs = new SearchJobs(store, async (input, signal, progress) => {
     calls.push(input);
-    progress('searching');
+    progress('searching', { queries: ['SQLite 官方文档'] });
     if (input.prior.length) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
     return sample;
   });
@@ -43,6 +43,7 @@ test('reconnect, repeated submit and cancel preserve identity and follow-up cont
   jobs.start(follow);
   await Promise.resolve();
   const running = jobs.active.get(follow.id).promise;
+  assert.deepEqual(jobs.get(follow.id).progress.queries, ['SQLite 官方文档']);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].prior[0].question, first.question);
   assert.equal(jobs.cancel(follow.id).state, 'cancelled');
@@ -51,3 +52,26 @@ test('reconnect, repeated submit and cancel preserve identity and follow-up cont
   assert.equal(jobs.cancel(first.id).state, 'done');
 });
 
+
+test('verified excerpts arrive while another reference is pending and report order is stable', async () => {
+  const result = structuredClone(sample);
+  result.sources = Array.from({ length: 4 }, (_, i) => ({ ...sample.sources[0],
+    id: String(i), url: 'https://example.org/' + i }));
+  result.rows[0].cells[0].refs = ['0'];
+  const slow = Promise.withResolvers();
+  const lastStarted = Promise.withResolvers();
+  const updates = [];
+  const done = checkResult(result, new AbortController().signal, async url => {
+    if (url.pathname === '/0') await slow.promise;
+    if (url.pathname === '/3') lastStarted.resolve();
+    return sample.sources[0].quote;
+  }, (state, detail) => updates.push({ state, ...detail }));
+  await lastStarted.promise;
+  try {
+    assert.equal(updates[0].total, 4);
+    assert.equal(updates[1].excerpt.quote, sample.sources[0].quote);
+    assert.equal(updates[1].completed, 1);
+  } finally { slow.resolve(); }
+  assert.deepEqual((await done).sources.map(s => s.id), ['0', '1', '2', '3']);
+  assert.equal(updates.at(-1).completed, 4);
+});

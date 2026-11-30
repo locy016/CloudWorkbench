@@ -87,3 +87,19 @@ test('a malformed EIA detail URL produces no reading or original link', async ()
   assert.equal(feed.articles[0].link, null);
   assert.equal(feed.articles[0].readerId, null);
 });
+
+test('search reader extracts cited HTML as text without a news catalog entry', async () => {
+  const { readCitation } = await import('../src/news-reader.mjs');
+  const url = new URL('https://example.org/doc');
+  const body = await readCitation(url, { load: async (address, { hosts }) => {
+    assert.equal(address, url);
+    assert.deepEqual(hosts, [url.hostname]);
+    return '<html lang="en"><head><title>Document</title></head><body><main><h1>Original title</h1><p>' +
+      'This is the source paragraph with its original wording. '.repeat(6) +
+      '</p><script>hidden script</script></main></body></html>';
+  } });
+  assert.equal(body.title, 'Original title');
+  assert.equal(body.language, 'en');
+  assert.ok(body.blocks.some(block => block.text.includes('source paragraph')));
+  assert.ok(body.blocks.every(block => !block.text.includes('hidden script')));
+});

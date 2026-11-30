@@ -52,6 +52,8 @@ internal data class NewsArticle(val title: String, val publisher: String, val ti
 internal data class NewsSnapshot(val query: NewsQuery, val sources: List<NewsSource>, val articles: List<NewsArticle>,
     val matchedCount: Int, val unavailable: Set<String>, val cached: Map<String, String>, val requestedSources: Int)
 
+internal data class SearchArticleRef(val url: String, val jobId: String?)
+
 internal class NewsFeed(prefs: SharedPreferences, private val connection: () -> WorkbenchConnection?) {
     val translations = NewsTranslations(prefs, connection)
     private val articleCache = LinkedHashMap<String, NewsArticleBody>()
@@ -118,21 +120,24 @@ internal class NewsFeed(prefs: SharedPreferences, private val connection: () -> 
 
     fun cachedArticle(id: String?): NewsArticleBody? = id?.let(articleCache::get)
 
-    suspend fun readArticle(id: String): NewsArticleBody {
+    suspend fun readArticle(id: String, citation: SearchArticleRef? = null): NewsArticleBody {
         articleCache[id]?.let { return it }
         val transport = connection() ?: throw IOException("SSH 连接已断开")
         val path = "/v1/server-data/news/article?id=$id"
+        suspend fun fetch() = if (citation == null) transport.sync(path) else
+            transport.request("/v1/search/article", JSONObject().put("jobId", citation.jobId).put("url", citation.url))
         suspend fun read() = try {
-            transport.sync(path)
+            fetch()
         } catch (error: GatewayException) {
             if (error.status != 429) throw error
             delay(900)
             if (transport !== connection() || !transport.connected) throw error
-            transport.sync(path)
+            fetch()
         }
         val response = try {
             read()
         } catch (error: GatewayException) {
+            if (citation != null) throw error
             val current = snapshot ?: throw error
             if (error.status != 404 || current.articles.none { it.readerId == id }) throw error
             val refreshed = readNews(transport, current.query.path(), SystemClock.elapsedRealtime())
@@ -149,7 +154,7 @@ internal class NewsFeed(prefs: SharedPreferences, private val connection: () -> 
         }
         require(blocks.sumOf { it.text.length } <= 80_000)
         val language = response.optString("language").takeUnless { response.isNull("language") || it.isBlank() }
-        return NewsArticleBody(blocks, response.getBoolean("truncated"), language).also { body ->
+        return NewsArticleBody(blocks, response.getBoolean("truncated"), language, response.optString("title").takeIf { it.isNotBlank() }).also { body ->
             articleCache[id] = body
             if (articleCache.size > 12) articleCache.remove(articleCache.keys.first())
         }
