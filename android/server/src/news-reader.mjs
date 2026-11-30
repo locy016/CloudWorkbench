@@ -29,7 +29,7 @@ function articleUrl(value, hosts, base) {
   return null;
 }
 
-async function readPage(url, { hosts, lookup, json = false }) {
+export async function readPage(url, { hosts, lookup, json = false }) {
   const signal = AbortSignal.timeout(8_000);
   const types = json ? ['application/json'] : ['text/html', 'application/xhtml+xml'];
   for (let redirects = 0; redirects <= 2; redirects++) {

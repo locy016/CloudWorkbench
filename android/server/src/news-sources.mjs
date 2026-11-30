@@ -18,7 +18,7 @@ for (const [address, prefix] of [
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]
 ]) blocked.addSubnet(address, prefix);
 
-function checkUrl(value, allowFragment = false) {
+export function checkUrl(value, allowFragment = false) {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.port || url.username || url.password ||
       isIP(url.hostname) || !hostname.test(url.hostname) || (!allowFragment && url.hash)) {
@@ -72,7 +72,7 @@ async function readDefinitions(file) {
   }
 }
 
-function publicLookup(host, options, done) {
+export function publicLookup(host, options, done) {
   lookup(host, { family: 4, all: true }, (error, addresses) => {
     if (error) return done(error);
     if (!addresses.length || addresses.some(({ address }) => blocked.check(address))) {

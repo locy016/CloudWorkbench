@@ -183,6 +183,7 @@ class MainActivity : ComponentActivity() {
                                 WorkbenchPage.Cloud -> Dashboard(vm)
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
                                 WorkbenchPage.Chronicle -> pageState.SaveableStateProvider("chronicle") { ChroniclePage() }
+                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiment-search") { ExperimentPage(vm.search, vm.serverDataConnected) }
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
                                 WorkbenchPage.Browse -> Unit
                             }
@@ -276,6 +277,7 @@ class MainActivity : ComponentActivity() {
         WorkbenchPage.Sessions -> Icons.Outlined.Forum
         WorkbenchPage.Browse -> Icons.Outlined.Language
         WorkbenchPage.Chronicle -> Icons.Outlined.AutoStories
+        WorkbenchPage.Experiments -> Icons.Outlined.Science
         WorkbenchPage.Settings -> Icons.Outlined.Settings
     }
     NavigationDrawerItem(label = { Text(page.title, maxLines = 1) }, selected = vm.tab == page,

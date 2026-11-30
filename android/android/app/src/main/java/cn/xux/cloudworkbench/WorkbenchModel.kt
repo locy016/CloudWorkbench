@@ -52,6 +52,7 @@ enum class WorkbenchPage(val title: String) {
     Sessions("会话"),
     Browse("浏览"),
     Chronicle("史时"),
+    Experiments("实验"),
     Settings("设置")
 }
 
@@ -155,6 +156,7 @@ class WorkbenchModel internal constructor(
     var browserSaved: android.os.Bundle? = null
     internal val browserBookmarks = BrowserBookmarks(prefs)
     internal val serverDataConnected get() = connected && !connecting && !reconnecting
+    internal val search = ExperimentSearch(prefs) { connection.takeIf { serverDataConnected } }
     internal val newsFeed = NewsFeed(prefs) { connection.takeIf { serverDataConnected } }
     internal val liveExchangeRates = LiveExchangeRates(prefs) { connection.takeIf { serverDataConnected } }
     internal val buildStatus = BuildStatus(prefs) { connection.takeIf { serverDataConnected && hostOnline } }

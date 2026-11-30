@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { SearchJobs } from './search-jobs.mjs';
 import { Metrics } from './metrics.mjs';
 import { pageLimit } from './cursors.mjs';
 import { configureHttpTransport, respondJson } from './http-transport.mjs';
@@ -47,6 +48,7 @@ export class Gateway {
     this.readBuildStatus = readBuildStatus;
     this.builds = builds;
     this.releaseApproval = releaseApproval;
+    this.search = new SearchJobs(store);
     this.newsSources = newsSources;
     this.translateNews = translateNews;
     if (events) store.onChange = (id, overview) => events.notify(id, overview);
@@ -106,6 +108,15 @@ export class Gateway {
       }
       group = path === '/v1/status' ? 'status' : path === '/v1/threads' ? 'threads'
         : /^\/v1\/threads\/[a-zA-Z0-9-]+$/.test(path) ? 'snapshot' : 'other';
+      if (path === '/v1/search' || path.startsWith('/v1/search/')) {
+        if (!subject) throw fail(401, '智能搜索需要 SSH 连接');
+        if (url.search) throw fail(400, '搜索接口不接受查询参数');
+        if (req.method === 'POST' && path === '/v1/search') return respond(202, this.search.start(await this.body(req, 12000)));
+        const match = /^\/v1\/search\/([a-f0-9-]{36})(\/cancel)?$/.exec(path);
+        if (match && !match[2] && req.method === 'GET') return respond(200, this.search.get(match[1]));
+        if (match?.[2] && req.method === 'POST') return respond(200, this.search.cancel(match[1]));
+        throw fail(404, '搜索接口不存在');
+      }
       if (req.method === 'GET' && path === '/v1/performance') return respond(200, {
         api: this.metrics.snapshot(), store: this.store.performanceSnapshot?.() || null,
       });
@@ -520,6 +531,7 @@ export class Gateway {
       this.http.closeIdleConnections?.();
     });
     await this.statusInFlight?.catch(() => {});
+    await this.search.close();
     this.store.close();
   }
 }
