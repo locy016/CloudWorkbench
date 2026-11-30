@@ -1,6 +1,6 @@
 package cn.xux.cloudworkbench
 
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -31,13 +32,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Forest = Color(0xFF123D3B)
-private val Paper = Color(0xFFFAF8F1)
-private val Line = Color(0xFFD5DAD1)
-private val TextInk = Color(0xFF1B302E)
-private val Secondary = Color(0xFF4E625A)
-private val Copper = Color(0xFF9D4D32)
-private val LightMint = Color(0xFFD6E9DA)
+private val searchBanner = Brush.linearGradient(listOf(Color(0xFF102F5E), Accent, Color(0xFF166BD2)))
+private val signalBlue = Color(0xFF6DD5FF)
 
 @Composable internal fun ExperimentPage(search: ExperimentSearch, online: Boolean) {
     val job = search.job
@@ -69,11 +65,11 @@ private val LightMint = Color(0xFFD6E9DA)
         focus.clearFocus(); search.start(query, follow); draft = null; showTopics = false
     }
     val composer: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Forest).padding(20.dp),
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(searchBanner).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.fillMaxWidth().heightIn(min = 66.dp), contentAlignment = Alignment.CenterStart) {
                 LensDrawing(Modifier.align(Alignment.CenterEnd).size(102.dp, 66.dp))
-                Text("智能搜索", fontSize = 32.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = Paper)
+                Text("智能搜索", fontSize = 32.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = Background)
             }
             TextField(value = query, onValueChange = { draft = it.take(1500) },
                 modifier = Modifier.fillMaxWidth().testTag("searchQuery"),
@@ -81,27 +77,27 @@ private val LightMint = Color(0xFFD6E9DA)
                 placeholder = { Text(selected?.optString("hint") ?: "输入问题") }, minLines = 1, maxLines = 4,
                 trailingIcon = if (query.isNotEmpty()) ({ IconButton({ draft = "" }) { Icon(Icons.Outlined.Close, "清空输入") } }) else null,
                 shape = RoundedCornerShape(8.dp), colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Paper, unfocusedContainerColor = Paper, cursorColor = Forest,
-                    focusedTextColor = TextInk, unfocusedTextColor = TextInk, focusedLabelColor = Forest,
-                    unfocusedLabelColor = Secondary, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                    focusedContainerColor = Background, unfocusedContainerColor = Background, cursorColor = Accent,
+                    focusedTextColor = Ink, unfocusedTextColor = Ink, focusedLabelColor = Accent,
+                    unfocusedLabelColor = Muted, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
             if (topicMode && selected != null && !active) {
                 val hint = selected.getString("hint")
                 Row(Modifier.fillMaxWidth().clickable { draft = hint }.heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.Lightbulb, null, Modifier.size(18.dp), tint = LightMint)
-                    Text(hint, color = Paper, style = MaterialTheme.typography.bodyMedium)
+                    Icon(Icons.Outlined.Lightbulb, null, Modifier.size(18.dp), tint = AccentSurface)
+                    Text(hint, color = Background, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             ActionRow {
                 Button({ submit(false) }, enabled = canSubmit, shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LightMint, contentColor = Forest,
-                        disabledContainerColor = Color(0xFF335654), disabledContentColor = Color(0xFFC2D0CA))) {
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentSurface, contentColor = Ink,
+                        disabledContainerColor = Color(0xFF315C93), disabledContentColor = Color(0xFFBBD0EF))) {
                     Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("搜索")
                 }
-                if (state == "done") TextButton({ submit(true) }, enabled = canSubmit,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Paper, disabledContentColor = Color(0xFFAABFBA))) { Text("追问") }
+                if (state == "done" && !topicMode) TextButton({ submit(true) }, enabled = canSubmit,
+                    colors = ButtonDefaults.textButtonColors(contentColor = Background, disabledContentColor = Color(0xFFC4DBF7))) { Text("追问") }
                 if (active) TextButton(search::cancel, enabled = !search.cancelPending,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Paper)) { Text("取消搜索") }
+                    colors = ButtonDefaults.textButtonColors(contentColor = Background)) { Text("取消搜索") }
             }
         }
     }
@@ -124,14 +120,14 @@ private val LightMint = Color(0xFFD6E9DA)
                     DeskTab("搜索结果", !topicMode) { showTopics = false }
                     DeskTab("热点选题", topicMode) { showTopics = true }
                 }
-                HorizontalDivider(color = Line)
+                HorizontalDivider(color = Outline)
             }
             if (status != null) {
-                if (active) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Copper, trackColor = Line)
-                Text(status, color = Forest, style = MaterialTheme.typography.titleSmall)
+                if (active) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = Outline)
+                Text(status, color = Accent, style = MaterialTheme.typography.titleSmall)
             }
             if (topicMode) {
-                TopicList(topics, generatedAt, feed?.optString("state"), online, selectedUrl = selected?.optString("url"),
+                TopicList(topics, showTitle = job == null, stamp = generatedAt, status = feed?.optString("state"), online = online, selectedUrl = selected?.optString("url"),
                     onSource = { source = it }, onPick = { item ->
                         selectedUrl = item.getString("url"); draft = item.getString("question")
                         scope.launch { pageScroll.animateScrollTo(0) }
@@ -144,7 +140,7 @@ private val LightMint = Color(0xFFD6E9DA)
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Paper)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Background)) {
         if (maxWidth >= 840.dp) {
             Row(Modifier.fillMaxSize().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(Modifier.width(308.dp).verticalScroll(pageScroll)) { composer() }
@@ -160,9 +156,9 @@ private val LightMint = Color(0xFFD6E9DA)
 
 @Composable private fun DeskTab(text: String, selected: Boolean, click: () -> Unit) {
     Column(Modifier.clickable(onClick = click).heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-        Text(text, color = if (selected) Forest else Secondary, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        Text(text, color = if (selected) Accent else Muted, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
         Spacer(Modifier.height(5.dp))
-        Box(Modifier.size(22.dp, 3.dp).background(if (selected) Copper else Color.Transparent))
+        Box(Modifier.size(22.dp, 3.dp).background(if (selected) Accent else Color.Transparent))
     }
 }
 
@@ -170,7 +166,7 @@ private val LightMint = Color(0xFFD6E9DA)
     Canvas(modifier) {
         val h = size.height
         val center = Offset(size.width * .54f, h * .49f)
-        val fine = Color(0xFF89B6A6)
+        val fine = Color(0xFFA5D6FF)
         for (i in 0..8) {
             val x = size.width * i / 8
             drawLine(fine.copy(alpha = .23f), Offset(x, 0f), Offset(x,h))
@@ -181,19 +177,19 @@ private val LightMint = Color(0xFFD6E9DA)
         }
         for (r in listOf(.17f,.3f,.43f)) drawCircle(fine, h*r, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
         val tip = center + Offset(h*.30f,-h*.30f)
-        drawLine(Color(0xFFF9B894), center, tip, 1.2.dp.toPx())
-        drawCircle(Color(0xFFF9B894), 3.dp.toPx(), tip)
-        drawCircle(Paper, 2.dp.toPx(), center)
+        drawLine(signalBlue, center, tip, 1.2.dp.toPx())
+        drawCircle(signalBlue, 3.dp.toPx(), tip)
+        drawCircle(Background, 2.dp.toPx(), center)
     }
 }
 
 @Composable private fun DeskHeading(text: String) {
-    Text(text, fontSize = 26.sp, lineHeight = 35.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = TextInk)
+    Text(text, fontSize = 26.sp, lineHeight = 35.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = Ink)
 }
 
-@Composable private fun TopicList(topics: List<JSONObject>, stamp: Long, status: String?, online: Boolean,
+@Composable private fun TopicList(topics: List<JSONObject>, showTitle: Boolean, stamp: Long, status: String?, online: Boolean,
     selectedUrl: String?, onSource: (JSONObject) -> Unit, onPick: (JSONObject) -> Unit) {
-    DeskHeading("热点选题")
+    if (showTitle) DeskHeading("热点选题")
     val time = if (stamp > 0) SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(stamp)) else ""
     val caption = when {
         !online -> "离线" + if (topics.isNotEmpty()) " · $time 更新" else ""
@@ -201,19 +197,19 @@ private val LightMint = Color(0xFFD6E9DA)
         status == null || status == "refreshing" -> if (topics.isEmpty()) "Codex 正在检索近期新闻并核验来源…" else "$time 更新 · 正在整理新话题"
         else -> "$time 更新"
     }
-    Text(caption, color = Secondary, style = MaterialTheme.typography.bodySmall)
+    Text(caption, color = Muted, style = MaterialTheme.typography.bodySmall)
     topics.forEach { item ->
-        Column(Modifier.fillMaxWidth().background(if (item.getString("url")==selectedUrl) Color(0xFFEAF0E6) else Paper)
+        Column(Modifier.fillMaxWidth().background(if (item.getString("url")==selectedUrl) Color(0xFFDFEBFC) else Background)
             .padding(horizontal = 14.dp)) {
             Column(Modifier.fillMaxWidth().clickable { onPick(item) }.padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(item.getString("category") + "   /   " + item.getString("date"), color = Copper, style = MaterialTheme.typography.labelMedium)
-                Text(item.getString("headline"), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = TextInk)
-                Text(item.getString("question"), color = Secondary)
+                Text(item.getString("category") + "   /   " + item.getString("date"), color = Accent, style = MaterialTheme.typography.labelMedium)
+                Text(item.getString("headline"), fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                Text(item.getString("question"), color = Muted)
             }
-            TextButton({ onSource(item) }) { Text(Uri.parse(item.getString("url")).host.orEmpty() + "  ↗", color = Forest) }
+            TextButton({ onSource(item) }) { Text(item.getString("url").toUri().host.orEmpty() + "  ↗", color = Accent) }
         }
-        HorizontalDivider(color = Line)
+        HorizontalDivider(color = Outline)
     }
 }
 
@@ -222,16 +218,16 @@ private val LightMint = Color(0xFFD6E9DA)
     val columns = result.getJSONArray("columns")
     val rows = result.getJSONArray("rows").objects()
     val matched = sources.count { it.optString("status") == "matched" }
-    Text(if (columns.length() > 0) "对比研究" else "检索摘要", color = Copper, fontWeight = FontWeight.Bold)
+    Text(if (columns.length() > 0) "对比研究" else "检索摘要", color = Accent, fontWeight = FontWeight.Bold)
     DeskHeading(result.getString("title"))
-    if (question.isNotBlank()) Text(question, color = Secondary, style = MaterialTheme.typography.bodyMedium)
+    if (question.isNotBlank()) Text(question, color = Muted, style = MaterialTheme.typography.bodyMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.FactCheck, null, Modifier.size(18.dp), tint = Forest)
-        Spacer(Modifier.width(8.dp)); Text("${sources.size} 条引用  ·  ${matched} 条已匹配原文", color = Forest, style = MaterialTheme.typography.labelLarge)
+        Icon(Icons.Outlined.FactCheck, null, Modifier.size(18.dp), tint = Accent)
+        Spacer(Modifier.width(8.dp)); Text("${sources.size} 条引用  ·  ${matched} 条已匹配原文", color = Accent, style = MaterialTheme.typography.labelLarge)
     }
     rows.forEach { row ->
-        HorizontalDivider(color = Line)
-        Text(row.getString("label"), color = Secondary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+        HorizontalDivider(color = Outline)
+        Text(row.getString("label"), color = Muted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
         val cells = row.getJSONArray("cells").objects()
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val across = (maxWidth / 230.dp).toInt().coerceIn(1, cells.size)
@@ -243,18 +239,18 @@ private val LightMint = Color(0xFFD6E9DA)
                             Column(Modifier.weight(1f).background(Color.White, RoundedCornerShape(8.dp)).padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 if (columns.length() > 0) {
-                                    Box(Modifier.size(30.dp, 3.dp).background(if (col % 2 == 0) Forest else Copper))
+                                    Box(Modifier.size(30.dp, 3.dp).background(if (col % 2 == 0) Accent else Color(0xFF1294C9)))
                                     Text(columns.getString(col), fontSize = 19.sp, fontFamily = FontFamily.Serif,
-                                        fontWeight = FontWeight.Bold, color = TextInk)
+                                        fontWeight = FontWeight.Bold, color = Ink)
                                 }
-                                Text(cell.getString("text"), fontSize = 16.sp, lineHeight = 25.sp, color = TextInk)
+                                Text(cell.getString("text"), fontSize = 16.sp, lineHeight = 25.sp, color = Ink)
                                 val refs = cell.getJSONArray("refs")
-                                if (refs.length() == 0) Text("缺少来源", color = Copper)
+                                if (refs.length() == 0) Text("缺少来源", color = Accent)
                                 for (i in 0 until refs.length()) {
                                     val index = sources.indexOfFirst { it.getString("id") == refs.getString(i) }
                                     if (index >= 0) TextButton({ onSource(sources[index]) },
                                         contentPadding = PaddingValues(horizontal = 2.dp)) {
-                                        Text("［${index + 1}］" + evidenceLabel(sources[index]), color = Forest)
+                                        Text("［${index + 1}］" + evidenceLabel(sources[index]), color = Accent)
                                     }
                                 }
                             }
@@ -266,17 +262,17 @@ private val LightMint = Color(0xFFD6E9DA)
         }
     }
     if (sources.isNotEmpty()) {
-        HorizontalDivider(color = Forest)
-        Text("引用来源", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Forest)
+        HorizontalDivider(color = Accent)
+        Text("引用来源", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Accent)
         sources.forEachIndexed { index, item ->
             Row(Modifier.fillMaxWidth().clickable { onSource(item) }.heightIn(min = 50.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text((index + 1).toString().padStart(2,'0'), color = Copper, fontFamily = FontFamily.Monospace)
+                Text((index + 1).toString().padStart(2,'0'), color = Accent, fontFamily = FontFamily.Monospace)
                 Column(Modifier.weight(1f)) {
-                    Text(item.getString("title"), color = TextInk)
-                    Text(Uri.parse(item.getString("url")).host.orEmpty(), color = Secondary, style = MaterialTheme.typography.bodySmall)
+                    Text(item.getString("title"), color = Ink)
+                    Text(item.getString("url").toUri().host.orEmpty(), color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
-                Icon(Icons.Outlined.ChevronRight, null, tint = Secondary)
+                Icon(Icons.Outlined.ChevronRight, null, tint = Muted)
             }
         }
     }
@@ -291,16 +287,16 @@ private fun evidenceLabel(source: JSONObject) = when (source.optString("status")
 @Composable private fun SourceDetail(item: JSONObject, close: () -> Unit) {
     val uri = LocalUriHandler.current
     var error by remember(item) { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = close, containerColor = Paper, title = { DeskHeading(item.getString("title")) },
+    AlertDialog(onDismissRequest = close, containerColor = Background, title = { DeskHeading(item.getString("title")) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(evidenceLabel(item), color = Forest, fontWeight = FontWeight.Bold)
+            Text(evidenceLabel(item), color = Accent, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(3.dp, 28.dp).background(Copper))
-                Text(item.getString("quote"), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = TextInk)
+                Box(Modifier.size(3.dp, 28.dp).background(Accent))
+                Text(item.getString("quote"), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)
             }
-            Text(item.getString("url"), color = Secondary, style = MaterialTheme.typography.bodySmall)
-            if (error) Text("设备无法打开此地址", color = Copper)
+            Text(item.getString("url"), color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (error) Text("设备无法打开此地址", color = Accent)
         } }, confirmButton = { TextButton({ runCatching { uri.openUri(item.getString("url")) }.onFailure { error = true } },
-            enabled = item.getString("url").startsWith("https://")) { Text("打开原文", color = Forest) } },
-        dismissButton = { TextButton(close) { Text("关闭", color = Secondary) } })
+            enabled = item.getString("url").startsWith("https://")) { Text("打开原文", color = Accent) } },
+        dismissButton = { TextButton(close) { Text("关闭", color = Muted) } })
 }
