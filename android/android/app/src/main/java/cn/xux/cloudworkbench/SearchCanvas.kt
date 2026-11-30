@@ -21,10 +21,12 @@ import java.time.ZoneOffset
 internal data class Citation(val id: String, val sourceId: String, val report: EventReport, val text: String, val field: String)
 internal data class CanvasCell(val label: String, val refs: List<String>)
 internal data class MatrixRow(val label: String, val values: Map<String, String>)
+internal data class BoundClaim(val text: String, val citations: List<Citation>)
 internal data class CanvasBlock(val id: String, val kind: String, val title: String, val cells: List<CanvasCell>,
     val rows: List<MatrixRow> = emptyList())
 internal data class SearchDocument(val title: String, val planner: String, val queries: List<String>, val lead: List<String>,
-    val blocks: List<CanvasBlock>, val evidence: Map<String, Citation>, val openSources: Set<String>)
+    val blocks: List<CanvasBlock>, val evidence: Map<String, Citation>, val openSources: Set<String>, val pageId: String?,
+    val beginner: List<BoundClaim>, val detailed: List<BoundClaim>)
 
 private fun JSONArray.strings() = (0 until length()).map(::getString)
 internal fun parseSearchDocument(doc: JSONObject, reports: Map<String, EventReport>): SearchDocument {
@@ -34,7 +36,7 @@ internal fun parseSearchDocument(doc: JSONObject, reports: Map<String, EventRepo
         id to Citation(id, source, reports.getValue(source), it.getString("text"), it.getString("field"))
     }
     fun refs(array: JSONArray) = array.strings().also { ids -> require(ids.all(evidence::containsKey)) }
-    val blocks = doc.getJSONArray("blocks").objects().filter { it.getString("kind") in setOf("matrix", "timeline", "steps", "explorer") }.map {
+    val blocks = doc.getJSONArray("blocks").objects().filter { it.getString("kind") in setOf("matrix", "timeline", "steps", "explorer", "chart") }.map {
         CanvasBlock(it.getString("id"), it.getString("kind"), it.getString("title"), it.getJSONArray("cells").objects().map { cell ->
             CanvasCell(cell.getString("label"), refs(cell.getJSONArray("refs")))
         }, it.optJSONArray("rows")?.objects().orEmpty().map { row ->
@@ -44,12 +46,22 @@ internal fun parseSearchDocument(doc: JSONObject, reports: Map<String, EventRepo
             })
         })
     }
+    fun claims(key: String) = doc.optJSONObject("synthesis")?.optJSONArray(key)?.objects().orEmpty().map { claim ->
+        BoundClaim(claim.getString("text"), claim.getJSONArray("support").objects().map { support ->
+            val cite = evidence.getValue(support.getString("ref"))
+            val quote = support.getString("quote")
+            require(quote.isNotBlank() && cite.text.contains(quote))
+            cite.copy(text = quote)
+        }.also { require(it.isNotEmpty()) })
+    }
     return SearchDocument(doc.getString("title"), doc.getString("planner"), doc.getJSONArray("queries").strings(),
-        refs(doc.getJSONArray("lead")), blocks, evidence, doc.getJSONArray("openSourceIds").strings().toSet())
+        refs(doc.getJSONArray("lead")), blocks, evidence, doc.getJSONArray("openSourceIds").strings().toSet(),
+        doc.optString("pageId").takeIf { it.isNotEmpty() }, claims("beginner"), claims("detailed"))
 }
 
 @Composable
-internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (NewsArticle) -> Unit, follow: (String) -> Unit) {
+internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (NewsArticle) -> Unit,
+    openOriginal: (String) -> Unit, follow: (String) -> Unit) {
     var recent by rememberSaveable { mutableStateOf(false) }
     var openFirst by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf("") }
@@ -58,6 +70,8 @@ internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (New
     var details by rememberSaveable { mutableStateOf(false) }
     var ask by rememberSaveable { mutableStateOf(false) }
     var question by rememberSaveable { mutableStateOf("") }
+    var professional by rememberSaveable { mutableStateOf(false) }
+    var export by rememberSaveable { mutableStateOf(false) }
     val cutoff = remember { Instant.now().atZone(ZoneOffset.UTC).minusYears(1).toInstant().toString() }
     fun citations(ids: List<String>): List<Citation> {
         val values = ids.mapNotNull(doc.evidence::get).filter { !recent || it.report.article.time?.let { time -> time >= cutoff } == true }
@@ -77,6 +91,7 @@ internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (New
             Text(doc.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = { details = !details }) { Text("检索详情") }
             TextButton(onClick = { ask = true }) { Text("继续追问") }
+            TextButton(onClick = { export = true }) { Text("导出") }
         }
         if (details) {
             Text(doc.queries.joinToString("  /  "), style = MaterialTheme.typography.bodyMedium)
@@ -84,11 +99,30 @@ internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (New
             Text("$planner · ${page.progress}\n${page.coverage}", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
         val leads = citations(doc.lead).ifEmpty { blocks.firstOrNull()?.cells?.firstOrNull()?.refs?.let(::citations).orEmpty() }
-        if (leads.isNotEmpty()) {
+        val claims = (if (professional) doc.detailed.ifEmpty { doc.beginner } else doc.beginner.ifEmpty { doc.detailed })
+            .filter { c -> c.citations.all { citations(listOf(it.id)).isNotEmpty() } }
+        if (claims.isNotEmpty() || leads.isNotEmpty()) {
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = AccentSurface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("核心摘录", color = Accent, style = MaterialTheme.typography.labelLarge)
-                    leads.take(1).forEach { cite -> EvidenceText(cite, { inspected = it }) }
+                    if (claims.isEmpty()) {
+                        Text("核心摘录", color = Accent, style = MaterialTheme.typography.labelLarge)
+                        leads.take(1).forEach { cite -> EvidenceText(cite, { inspected = it }) }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("综合结论", Modifier.weight(1f), color = Accent, style = MaterialTheme.typography.titleMedium)
+                            if (doc.detailed.isNotEmpty()) TextButton(onClick = { professional = !professional }) {
+                                Text(if (professional) "切回入门视角" else "切换专业视角")
+                            }
+                        }
+                        claims.forEach { claim ->
+                            Text(claim.text, style = MaterialTheme.typography.bodyLarge)
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                claim.citations.forEachIndexed { i, cite ->
+                                    TextButton(onClick = { inspected = cite }) { Text("[${i + 1}] ${cite.report.article.publisher}") }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -109,6 +143,7 @@ internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (New
             if (active != null) key(active.id) {
                 when (active.kind) {
                     "matrix" -> EvidenceMatrix(active, doc.evidence) { inspected = it }
+                    "chart" -> CoverageChart(active, doc.evidence) { inspected = it }
                     "steps" -> CheckSteps(active, doc.evidence) { inspected = it }
                     else -> EvidenceExplorer(active, doc.evidence) { inspected = it }
                 }
@@ -116,6 +151,7 @@ internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (New
         }
         Spacer(Modifier.height(12.dp))
     }
+    if (export) ExportSearch(page, doc, blocks, professional, recent) { export = false }
     inspected?.let { cite ->
         val a = cite.report.article
         AlertDialog(onDismissRequest = { inspected = null }, title = { Text(a.publisher) },
@@ -126,7 +162,7 @@ internal fun SearchCanvas(page: EventPage, doc: SearchDocument, openReader: (New
                 Text(listOfNotNull(cite.report.publisherHost ?: a.link?.let { Uri.parse(it).host }, a.time?.take(10),
                     cite.report.via.joinToString(" · ")).joinToString(" · "), color = Muted)
                 if (a.readerId != null) TextButton(onClick = { inspected = null; openReader(a) }) { Text("查看原文") }
-                a.link?.let { OpenNewsOriginalLink(it) }
+                a.link?.let { OpenNewsOriginalLink(it, open = openOriginal) }
             } }, confirmButton = { TextButton(onClick = {
                 pinned = ArrayList(if (cite.id in pinned) pinned - cite.id else (pinned + cite.id).takeLast(3))
                 if (pinned.isNotEmpty()) chosen = "pins"
@@ -152,14 +188,24 @@ private fun EvidenceText(cite: Citation, inspect: (Citation) -> Unit) {
 @Composable
 private fun EvidenceMatrix(block: CanvasBlock, refs: Map<String, Citation>, inspect: (Citation) -> Unit) {
     var metadata by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { metadata = !metadata }) { Text(if (metadata) "切换到原文要点" else "切换到出处与时间") }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var hidden by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    Row {
+        TextButton(onClick = { metadata = !metadata }) { Text(if (metadata) "切换到原文要点" else "切换到出处与时间") }
+        if (block.rows.isNotEmpty()) TextButton(onClick = { editing = !editing }) { Text("调整维度") }
+    }
+    if (editing) Row(Modifier.horizontalScroll(rememberScrollState())) {
+        block.rows.forEach { row -> FilterChip(row.label !in hidden, {
+            hidden = ArrayList(if (row.label in hidden) hidden - row.label else hidden + row.label)
+        }, label = { Text(row.label) }) }
+    }
     if (block.rows.isNotEmpty() && !metadata) {
         Column(Modifier.horizontalScroll(rememberScrollState()).background(AccentSurface, RoundedCornerShape(12.dp)).padding(10.dp)) {
             Row {
                 Text("核对维度", Modifier.width(90.dp), color = Muted)
                 block.cells.forEach { Text(it.label, Modifier.width(216.dp), style = MaterialTheme.typography.titleMedium, color = Accent) }
             }
-            block.rows.forEach { row ->
+            block.rows.filter { it.label !in hidden }.forEach { row ->
                 HorizontalDivider(Modifier.padding(vertical = 7.dp))
                 Row {
                     Text(row.label, Modifier.width(90.dp), style = MaterialTheme.typography.labelLarge)
@@ -207,6 +253,24 @@ private fun EvidenceExplorer(block: CanvasBlock, refs: Map<String, Citation>, in
     Panel(Modifier.fillMaxWidth()) {
         Text(current.label, style = MaterialTheme.typography.titleMedium)
         current.refs.forEach { EvidenceText(refs.getValue(it), inspect) }
+    }
+}
+
+@Composable
+private fun CoverageChart(block: CanvasBlock, refs: Map<String, Citation>, inspect: (Citation) -> Unit) {
+    var selected by rememberSaveable { mutableStateOf("") }
+    val max = block.cells.maxOf { it.refs.size }
+    block.cells.forEach { day ->
+        TextButton(onClick = { selected = day.label }, modifier = Modifier.fillMaxWidth()) {
+            Text(day.label)
+            LinearProgressIndicator(progress = { day.refs.size.toFloat() / max }, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+            Text("${day.refs.size} 条")
+        }
+    }
+    val day = block.cells.find { it.label == selected } ?: block.cells.last()
+    Panel(Modifier.fillMaxWidth()) {
+        Text(day.label, style = MaterialTheme.typography.titleMedium)
+        day.refs.forEach { EvidenceText(refs.getValue(it), inspect) }
     }
 }
 

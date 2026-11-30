@@ -181,7 +181,7 @@ private suspend fun WebView.hasPageContent(): Boolean = suspendCancellableCorout
         pageLoading = false
         serverDataSectionName = section.name
     }
-    ServerDataSection.entries.firstOrNull { it.name == serverDataSectionName }?.let { section ->
+    ServerDataSection.entries.firstOrNull { vm.searchOriginalUrl == null && it.name == serverDataSectionName }?.let { section ->
         ServerDataPage(vm, section, visible, menuButton, onBack = { serverDataSectionName = null })
         return
     }
@@ -296,8 +296,20 @@ private suspend fun WebView.hasPageContent(): Boolean = suspendCancellableCorout
             progress = 100
         } else retryPage()
     }
-    BackHandler(enabled = visible && (screenshot != null || (!startPage && !addressFocused))) {
-        if (screenshot != null) screenshot = null else goBack()
+    fun backToSearch() {
+        vm.browserFromSearch = false
+        vm.searchOriginalUrl = null
+        vm.tab = WorkbenchPage.Experiments
+    }
+    LaunchedEffect(visible, view, vm.searchOriginalUrl) {
+        val url = vm.searchOriginalUrl ?: return@LaunchedEffect
+        if (visible && view != null) {
+            serverDataSectionName = null
+            if (navigate(url)) vm.searchOriginalUrl = null
+        }
+    }
+    BackHandler(enabled = visible && (vm.browserFromSearch || screenshot != null || (!startPage && !addressFocused))) {
+        if (screenshot != null) screenshot = null else if (vm.browserFromSearch) backToSearch() else goBack()
     }
     val inlineActions = screenWidth >= 1040 && menuButton != null
     val canOpen = online && address.text.isNotBlank()
@@ -330,7 +342,10 @@ private suspend fun WebView.hasPageContent(): Boolean = suspendCancellableCorout
     }
     val tools: @Composable (Modifier, Boolean) -> Unit = { modifier, fillWidth ->
         Row(modifier.testTag("browserToolbar"), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { finishAddressEdit(); goBack() }, enabled = !startPage && screenshot == null) { Icon(Icons.Outlined.ArrowBack, "后退") }
+            IconButton(onClick = { finishAddressEdit(); if (vm.browserFromSearch) backToSearch() else goBack() },
+                enabled = (vm.browserFromSearch || !startPage) && screenshot == null) {
+                Icon(Icons.Outlined.ArrowBack, if (vm.browserFromSearch) "返回搜索" else "后退")
+            }
             if (forwardInToolbar) {
                 IconButton(onClick = ::goForward, enabled = online && canGoForward && screenshot == null) {
                     Icon(Icons.Outlined.ArrowForward, "前进")

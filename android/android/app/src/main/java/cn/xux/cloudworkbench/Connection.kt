@@ -232,7 +232,7 @@ internal interface WorkbenchConnection {
     }
     suspend fun request(path: String, body: JSONObject? = null, delete: Boolean = false): JSONObject
     suspend fun sync(path: String): JSONObject = request(path)
-    fun searchPages(query: String): Flow<JSONObject> = flow { throw IOException("当前连接不支持事件搜索") }
+    fun searchPages(query: String, parent: String? = null): Flow<JSONObject> = flow { throw IOException("当前连接不支持搜索") }
     suspend fun downloadUpdate(release: AppRelease, file: File, progress: (Long) -> Unit) {
         throw IOException("当前连接无法下载更新")
     }
@@ -463,11 +463,11 @@ internal class Connection(
         }
     }
 
-    override fun searchPages(query: String): Flow<JSONObject> = flow {
+    override fun searchPages(query: String, parent: String?): Flow<JSONObject> = flow {
         val path = Uri.Builder().path("/v1/server-data/experiments/search").appendQueryParameter("q", query)
-            .appendQueryParameter("mode", "explore").build()
+            .appendQueryParameter("mode", "explore").apply { parent?.let { appendQueryParameter("parent", it) } }.build()
         val call = readClient.newCall(endpoint(path.toString()))
-        call.timeout().timeout(40, TimeUnit.SECONDS)
+        call.timeout().timeout(100, TimeUnit.SECONDS)
         // Each frame is a complete revision, so a slow renderer can skip superseded revisions.
         val pages = Channel<JSONObject>(Channel.CONFLATED)
         call.enqueue(object : Callback {

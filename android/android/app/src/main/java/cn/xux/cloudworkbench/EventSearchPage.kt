@@ -45,16 +45,25 @@ private fun parseEventPage(json: JSONObject): EventPage {
 internal class EventSearch(private val connection: () -> WorkbenchConnection?) {
     var page by mutableStateOf<EventPage?>(null)
         private set
-    suspend fun read(q: String) {
+    private var completedAttempt: Int? = null
+    suspend fun read(q: String, attempt: Int, parent: String?, previousQuery: String) {
+        if (completedAttempt == attempt && page?.let { it.complete && it.query == q } == true) return
         val transport = connection() ?: return
         var revision = -1
-        transport.searchPages(q).collect { json ->
+        suspend fun stream(search: String, context: String?) = transport.searchPages(search, context).collect { json ->
             val next = json.getInt("revision")
             require(next > revision)
             revision = next
             val value = parseEventPage(json)
-            require(value.query == q)
-            if (transport === connection()) page = value
+            require(value.query == search)
+            if (transport === connection()) {
+                page = value.copy(query = q)
+                if (value.complete) completedAttempt = attempt
+            }
+        }
+        try { stream(q, parent) } catch (e: GatewayException) {
+            if (e.status != 410 || parent == null) throw e
+            stream((previousQuery.take(100) + " · " + q).take(240), null)
         }
     }
 }
@@ -64,14 +73,18 @@ internal fun EventSearchPage(vm: WorkbenchModel) {
     var draft by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf("") }
     var attempt by rememberSaveable { mutableIntStateOf(0) }
+    var parent by rememberSaveable { mutableStateOf<String?>(null) }
+    var previousQuery by rememberSaveable { mutableStateOf("") }
     var reader by remember { mutableStateOf<NewsArticle?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val connected = vm.serverDataConnected
     val focus = LocalFocusManager.current
     val page = vm.eventSearch.page?.takeIf { it.query.equals(submitted, ignoreCase = true) }
-    fun submit() {
+    fun submit(context: String? = null) {
         if (draft.isBlank() || !connected) return
         focus.clearFocus()
+        parent = context
+        previousQuery = submitted
         submitted = draft.trim()
         attempt++
         error = null
@@ -80,7 +93,7 @@ internal fun EventSearchPage(vm: WorkbenchModel) {
         if (submitted.isEmpty() || !connected) return@LaunchedEffect
         error = null
         try {
-            vm.eventSearch.read(submitted)
+            vm.eventSearch.read(submitted, attempt, parent, previousQuery)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -93,7 +106,7 @@ internal fun EventSearchPage(vm: WorkbenchModel) {
         }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = LocalPagePadding.current)) {
-        Text("搜索", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.headlineSmall)
+        Text("智能搜索平台", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.headlineSmall)
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(draft, { draft = it.take(240) }, Modifier.weight(1f), singleLine = true,
@@ -111,11 +124,12 @@ internal fun EventSearchPage(vm: WorkbenchModel) {
             Text(page?.progress ?: "正在检索媒体和搜索引擎…", color = Muted)
         }
         if (page != null) key(submitted) {
-            SearchCanvas(page, page.document, openReader = { reader = it }) { followUp ->
-                draft = submitted.take(138) + " · " + followUp
-                submit()
+            SearchCanvas(page, page.document, openReader = { reader = it }, openOriginal = vm::openSearchOriginal) { followUp ->
+                draft = followUp
+                submit(page.document.pageId)
             }
         }
     }
-    reader?.let { NewsArticleReader(it, vm.newsFeed, connected, initialOriginal = true) { reader = null } }
+    reader?.let { NewsArticleReader(it, vm.newsFeed, connected, initialOriginal = true,
+        openOriginal = vm::openSearchOriginal) { reader = null } }
 }

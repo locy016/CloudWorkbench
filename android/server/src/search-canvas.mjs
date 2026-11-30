@@ -85,6 +85,9 @@ export function searchCanvas(plan, articles, topicGroups, now) {
   const dated = articles.filter(a => a.time && a.timeKind === 'published');
   block('time', 'timeline', '按时间浏览', [...new Set(dated.map(a => a.time.slice(0, 10)))].slice(0, 10).map(label =>
     ({ label, refs: dated.filter(a => a.time.startsWith(label)).slice(0, 5).map(first) })));
+  const days = [...new Set(dated.map(a => a.time.slice(0, 10)))].slice(0, 10);
+  if (days.length > 1) block('coverage', 'chart', '本页资料发布时间分布', days.reverse().map(label =>
+    ({ label, refs: dated.filter(a => a.time.startsWith(label)).map(first) })));
   const lead = plan.intent === 'compare' ? subjectCells.flatMap(c => c.refs.slice(0, 1)) : diverse.slice(0, 2).map(first);
   return { intent: plan.intent, title: names[plan.intent], queries: plan.queries, evidence, lead, blocks,
     openSourceIds: articles.filter(a => openPattern.test(a.title + ' ' + a.summary + ' ' + a.link)).map(a => a.id) };

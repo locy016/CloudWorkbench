@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { addressKey, feedArticle } from './news-feed.mjs';
 import { planSearch } from './query-plan.mjs';
 import { searchCanvas } from './search-canvas.mjs';
@@ -135,6 +135,12 @@ function render(job, catalog, reader) {
     const topics = groups.map(g => g.map(h => byLink.get(h.article.link)).filter(Boolean)).filter(g => g.length);
     canvas = searchCanvas(job.plan, articles, topics, job.created);
     canvas.planner = job.planner;
+    canvas.pageId = job.id;
+    canvas.synthesis = job.synthesis ?? { beginner: [], detailed: [] };
+    if (job.synthesis?.dimensions.length) {
+      const matrix = canvas.blocks.find(b => b.id === 'matrix');
+      if (matrix) matrix.rows = job.synthesis.dimensions;
+    }
     if (job.plan.layout) canvas.blocks.sort((a, b) =>
       (job.plan.layout.includes(a.id) ? job.plan.layout.indexOf(a.id) : 20) -
       (job.plan.layout.includes(b.id) ? job.plan.layout.indexOf(b.id) : 20));
@@ -144,24 +150,34 @@ function render(job, catalog, reader) {
     articles, views };
 }
 
-export function eventSearch({ sources, response, reader, engines, extraEngines = () => [], modelPlan, now }) {
+export function eventSearch({ sources, response, reader, engines, extraEngines = () => [], modelPlan, synthesize, canRead, now }) {
   const jobs = new Map();
   return async function* search(params) {
     const q = params.get('q')?.trim();
     const explore = params.get('mode') === 'explore';
-    if (params.size !== (explore ? 2 : 1) || !q || q.length > (explore ? 240 : 100) || /[\x00-\x1f\x7f]/.test(q)) {
+    const parentId = params.get('parent');
+    const parent = explore && parentId ? [...jobs.values()].find(j => j.id === parentId) : null;
+    if (params.size !== (explore ? 2 + Number(parentId !== null) : 1) || !q || q.length > (explore ? 240 : 100) ||
+        (parentId !== null && !/^[a-f0-9-]{36}$/.test(parentId)) || /[\x00-\x1f\x7f]/.test(q)) {
       throw Object.assign(new Error('请输入 1 至 100 字的事件关键词'), { status: 400 });
     }
-    const plan = explore ? planSearch(q) : null;
+    const contextQuery = parent ? (parent.query.slice(0, 100) + ' · ' + q).slice(0, 240) : q;
+    if (parentId && !parent) throw Object.assign(new Error('上次搜索页面已过期'), { status: 410 });
+    const plan = explore ? planSearch(contextQuery) : null;
     const normalized = normalize(q).replace(/[？?。.!！]+$/g, '').trim();
     const equivalent = plan?.intent === 'learn' && (/^什么是/.test(normalized) || /是什么$/.test(normalized));
-    const key = explore ? JSON.stringify([plan.intent, equivalent ? plan.subjects.map(normalize) : normalized]) : normalize(q);
+    const key = explore ? JSON.stringify([parentId, plan.intent, equivalent ? plan.subjects.map(normalize) : normalized]) : normalize(q);
     let job = jobs.get(key);
     if (!job || now() - job.created > 120_000) {
       const terms = queryTerms(plan ? plan.subjects.join(' ') : q);
       if (!terms.length) throw Object.assign(new Error('请补充人名、地点或事件关键词'), { status: 400 });
       if ([...jobs.values()].filter(j => !j.finished).length >= 4) throw Object.assign(new Error('搜索较多，请稍后重试'), { status: 429 });
-      job = { query: q, plan, planner: modelPlan ? 'pending' : 'rules', terms, created: now(), done: 0, hits: [], engines: [], failed: 0, cached: 0 };
+      job = { id: randomUUID(), query: contextQuery, plan, planner: modelPlan ? 'pending' : 'rules', terms, created: now(),
+        done: 0, hits: [], engines: [], failed: 0, cached: 0 };
+      if (parent) {
+        const followTerms = queryTerms(q);
+        job.hits.push(...parent.hits.map(h => match(h.article, followTerms, true)).filter(Boolean).slice(0, 32));
+      }
       jobs.set(key, job);
       if (jobs.size > 24) {
         const oldest = [...jobs].find(([, j]) => j.finished);
@@ -191,7 +207,7 @@ export function eventSearch({ sources, response, reader, engines, extraEngines =
           job.engines.push(status);
           if (!engine.disabled) tasks.push(async () => {
             try {
-              const rows = await engine.read(q);
+              const rows = await engine.read(contextQuery);
               collect(rows, engine.name, engine.subject);
               status.state = 'ok';
               status.count = rows.length;
@@ -200,28 +216,32 @@ export function eventSearch({ sources, response, reader, engines, extraEngines =
         }
         if (explore && modelPlan) tasks.push(async () => {
           try {
-            const refined = await modelPlan(q);
+            const refined = await modelPlan(contextQuery);
             job.plan = refined;
             job.planner = 'model';
             const extra = extraEngines(refined).filter(e => !providers.some(p => p.name === e.name));
-            const alternate = refined.queries.findLast(v => normalize(v) !== normalize(q));
-            const web = providers.find(e => e.name === 'Bing 新闻');
-            if (web && alternate) extra.push({ name: 'Bing 新闻 · ' + alternate, read: () => web.read(alternate) });
-            const reads = extra.slice(0, 3);
+            const alternatives = refined.queries.filter(v => normalize(v) !== normalize(contextQuery));
+            const routes = alternatives.map((query, i) => {
+              const targeted = extraEngines({ ...refined, subjects: [query] });
+              const route = refined.intent === 'event' ? providers.find(e => e.name === (i % 2 ? 'Bing 新闻' : 'Google 新闻'))
+                : targeted.find(e => e.name === (i === 1 && ['compare', 'learn'].includes(refined.intent) ? 'Crossref' : 'Bing 网页'));
+              return route && { name: route.name + ' · ' + query, query, read: () => route.read(query) };
+            }).filter(Boolean);
+            const reads = [...extra.slice(0, 3), ...routes.slice(0, 3)];
             job.total += reads.length;
             await Promise.all(reads.map(async engine => {
               const info = { name: engine.name, state: 'pending', count: 0 };
               job.engines.push(info);
               try {
                 const rows = await engine.read(q);
-                collect(rows, engine.name, engine.subject, queryTerms(alternate || q));
+                collect(rows, engine.name, engine.subject, queryTerms(engine.query || contextQuery));
                 info.state = 'ok'; info.count = rows.length;
               } catch { info.state = 'failed'; job.failed++; }
               finally { job.done++; }
             }));
           } catch { job.planner = 'rules'; }
         });
-        job.total = tasks.length + (explore ? 1 : 0);
+        job.total = tasks.length + (explore ? 1 : 0) + (explore && synthesize ? 1 : 0);
         job.finishedWork = Promise.all(tasks.map(async task => {
           try { await task(); } catch { job.failed++; } finally { job.done++; }
         })).then(async () => {
@@ -230,13 +250,20 @@ export function eventSearch({ sources, response, reader, engines, extraEngines =
               const candidates = job.hits.filter(h => h.article.sourceId).sort((a, b) => b.score - a.score);
               const selected = candidates.filter((h, i) => candidates.findIndex(o => o.article.publisher === h.article.publisher) === i).slice(0, 2);
               await Promise.allSettled(selected.map(async ({ article }) => {
-                const id = reader.remember(article, catalog.get(article.sourceId));
+                const source = catalog.get(article.sourceId);
+                if (!await canRead?.(article.link, source.readerHosts)) return;
+                const id = reader.remember(article, source);
                 if (!id) return;
                 const body = await reader.read(id, catalog);
                 article.passages = body.blocks.filter(b => b.kind !== 'heading' && b.text.length > 40)
                   .slice(0, 2).map(b => b.text.slice(0, 360));
               }));
             } finally { job.done++; }
+            if (synthesize) {
+              try { job.synthesis = await synthesize(contextQuery, job.plan, render(job, catalog, reader)); }
+              catch { job.synthesis = null; }
+              finally { job.done++; }
+            }
           }
           job.finished = true;
         });

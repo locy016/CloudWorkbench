@@ -153,6 +153,13 @@ class WorkbenchModel internal constructor(
         androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)
     internal val browserStatus get() = if (browserReady) "设备直连" else "请更新 Android WebView"
     var browserUrl by mutableStateOf("")
+    internal var searchOriginalUrl by mutableStateOf<String?>(null)
+    internal var browserFromSearch by mutableStateOf(false)
+    internal fun openSearchOriginal(link: String) {
+        searchOriginalUrl = link
+        browserFromSearch = true
+        tab = WorkbenchPage.Browse
+    }
     var browserSaved: android.os.Bundle? = null
     internal val browserBookmarks = BrowserBookmarks(prefs)
     internal val serverDataConnected get() = connected && !connecting && !reconnecting

@@ -46,7 +46,7 @@ function apiArticle(title, snippet, publisher, address, date, timeKind) {
     publisher: (text(publisher) || link.hostname).slice(0, 100), link: link.href, time, timeKind: time && timeKind }];
 }
 
-export function knowledgeEngines(plan, getXml, json = jsonResults) {
+export function knowledgeEngines(plan, getXml, json = jsonResults, env = process.env) {
   const wiki = (query, site) => {
     const lang = /\p{Script=Han}/u.test(query) ? 'zh' : 'en';
     const url = new URL('https://' + lang + '.' + site + '.org/w/api.php');
@@ -67,6 +67,17 @@ export function knowledgeEngines(plan, getXml, json = jsonResults) {
       return (data.query?.pages ?? []).sort((a, b) => a.index - b.index).flatMap(r =>
         apiArticle(r.title, r.extract, publisher, r.fullurl, null, null).map(a => ({ ...a, kind: 'document' })));
     } });
+    if (['tools', 'compare'].includes(plan.intent) && /^[a-z][a-z0-9._-]{1,45}$/i.test(subject)) {
+      result.push({ name: 'PyPI · ' + subject, subject, async read() {
+        const data = await json(new URL('https://pypi.org/pypi/' + encodeURIComponent(subject) + '/json'), { headers });
+        const info = data.info;
+        if (typeof info?.name !== 'string' || info.name.toLowerCase() !== subject.toLowerCase()) return [];
+        const fields = [info.summary, info.version && 'Version: ' + info.version,
+          info.requires_python && 'Requires Python: ' + info.requires_python, info.license_expression && 'License: ' + info.license_expression];
+        return apiArticle(info.name, fields.filter(Boolean).join('. '), 'PyPI', info.package_url, null, null)
+          .map(a => ({ ...a, kind: 'document' }));
+      } });
+    }
   }
   const term = plan.subjects.join(' ');
   result.push({ name: 'Bing 网页', async read() {
@@ -91,6 +102,17 @@ export function knowledgeEngines(plan, getXml, json = jsonResults) {
       gsrsearch: plan.queries.at(-1), gsrlimit: '6', prop: 'info', inprop: 'url', format: 'json', formatversion: '2' });
     const data = await json(url, { headers });
     return (data.query?.pages ?? []).flatMap(r => apiArticle(r.title, '', 'Wikimedia Commons', r.fullurl, null, null));
+  } });
+  result.push({ name: 'Tavily', disabled: !env.WORKBENCH_TAVILY_KEY, async read(q) {
+    const data = await json('https://api.tavily.com/search', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env.WORKBENCH_TAVILY_KEY },
+      body: JSON.stringify({ query: q, search_depth: 'basic', max_results: 6, include_answer: false }) });
+    return data.results.slice(0, 6).flatMap(r => apiArticle(r.title, r.content, publicLink(r.url)?.hostname, r.url, r.published_date, 'published'));
+  } }, { name: 'Serper · Google 网页', disabled: !env.WORKBENCH_SERPER_KEY, async read(q) {
+    const data = await json('https://google.serper.dev/search', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-KEY': env.WORKBENCH_SERPER_KEY },
+      body: JSON.stringify({ q, num: 10 }) });
+    return data.organic.slice(0, 10).flatMap(r => apiArticle(r.title, r.snippet, publicLink(r.link)?.hostname, r.link, null, null));
   } });
   return result;
 }
