@@ -15,14 +15,14 @@ const prompt = `用中文回答输入中的 question。prior 为先前问答，�
 每个有依据的 cell 在 refs 列出 sources 中的 id。每项 source 只对应一段摘录，提供原网页准确的 https URL、标题及 12–240 字符的连续原文，保持原语言。
 证据不足时明说并保留空 refs。检索结果如有冲突，分别说明各方依据。最多 8 行、12 条摘录。`;
 
-async function generate(input, signal, progress) {
+export async function generate(input, signal, progress, instructions = prompt, outputSchema = schema) {
   const cwd = await mkdtemp(join(tmpdir(), 'workbench-search-'));
   try {
     signal.throwIfAborted();
     const args = ['-a', 'never', 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
       '-C', cwd, '-s', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'apps',
       '--disable', 'plugins', '-c', 'web_search="live"', '-c', 'model_reasoning_effort="low"',
-      '--json', '--output-schema', schema, '-'];
+      '--json', '--output-schema', outputSchema, '-'];
     const group = process.platform !== 'win32';
     const child = spawn(process.env.CODEX_BIN || '/usr/local/bin/codex', args,
       { cwd, detached: group, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
@@ -47,7 +47,7 @@ async function generate(input, signal, progress) {
         if (event.type === 'item.completed' && event.item?.type === 'agent_message') answer = event.item.text;
       });
       child.stdin.on('error', () => {});
-      child.stdin.end(prompt + '\n' + JSON.stringify(input));
+      child.stdin.end(instructions + '\n' + JSON.stringify(input));
       await done;
       signal.throwIfAborted();
       if (!searched) throw new Error('未取得联网检索记录');
@@ -88,6 +88,11 @@ export async function checkResult(result, signal, load = pageText) {
         row.cells.some(cell => !validText(cell.text, 1500) || !Array.isArray(cell.refs) || cell.refs.length > 16 ||
         cell.refs.some(ref => !ids.has(ref)))) throw new Error('搜索结果包含无效的引用或栏目');
   }
+  const checked = await verifySources(sources, signal, load);
+  return { title, kind, columns, rows, sources: checked };
+}
+
+export async function verifySources(sources, signal, load = pageText) {
   const pages = new Map();
   const checked = [];
   // Limit outbound requests, including repeated quotations from a single page.
@@ -106,7 +111,7 @@ export async function checkResult(result, signal, load = pageText) {
     })));
   }
   signal.throwIfAborted();
-  return { title, kind, columns, rows, sources: checked };
+  return checked;
 }
 
 export async function runSearch(input, signal, progress) {
