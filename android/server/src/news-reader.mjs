@@ -93,7 +93,7 @@ function articleImage(node, base) {
   for (const candidate of candidates.filter(Boolean)) {
     try {
       const url = new URL(candidate, base);
-      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 3500) continue;
+      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 3500 || /\.svgz?$/i.test(url.pathname)) continue;
       url.hash = '';
       return { kind: 'image', text: text(node.getAttribute('alt')).slice(0, 400), url: url.href,
         ...(width > 0 && height > 0 ? { aspect: width / height } : {}) };
@@ -117,7 +117,8 @@ function* readableBlocks(container, base, block = { kind: null, value: '' }) {
       }
       continue;
     }
-    const kind = base && tag === 'FIGCAPTION' ? 'caption' : blockKinds.get(tag);
+    const kind = base && (tag === 'FIGCAPTION' || node.matches('.picinfo,.wp-caption-text,.image-caption,.photo-caption'))
+      ? 'caption' : blockKinds.get(tag);
     if (!kind) {
       yield* readableBlocks(node, base, block);
       continue;
@@ -164,12 +165,18 @@ function extractBlocks(container, base) {
 const cleanup = 'script,style,noscript,template,nav,aside,footer,form,iframe,svg,[hidden],[aria-hidden="true"],' +
   '.share-links,.social-share,.gem-c-share-links,.field--name-field-social-media';
 
+function cleanDocument(document, base) {
+  document.querySelectorAll(cleanup).forEach(node => node.remove());
+  if (base) document.querySelectorAll('button,[role="button"],.articleTopBtnBox,.lineAd,.storeicon,.advertisement,.ad-container')
+    .forEach(node => node.remove());
+}
+
 function bodyFromHtml(html, expectedTitle, trustedTitle = null, base = null) {
   const { document } = parseHTML(html);
   const titles = [trustedTitle, document.querySelector('meta[property="og:title"]')?.getAttribute('content'),
     document.querySelector('h1')?.textContent, document.title].map(text);
   if (expectedTitle != null && !titles.some(title => titleMatches(expectedTitle, title))) throw unavailable();
-  document.querySelectorAll(cleanup).forEach(node => node.remove());
+  cleanDocument(document, base);
   if (trustedTitle) return extractBlocks(document);
   const primary = document.querySelector('.govuk-govspeak, .field--name-body, #contentarea, .ecl-editorial-article');
   if (base && !primary) {
@@ -186,7 +193,7 @@ function bodyFromHtml(html, expectedTitle, trustedTitle = null, base = null) {
   const article = new Readability(document, { maxElemsToParse: 12_000, charThreshold: 80 }).parse();
   if (!article?.content) return null;
   const cleaned = parseHTML(article.content).document;
-  cleaned.querySelectorAll(cleanup).forEach(node => node.remove());
+  cleanDocument(cleaned, base);
   return extractBlocks(cleaned, base);
 }
 
@@ -200,7 +207,7 @@ export async function readCitation(url, { lookup, load = readPage, withImages = 
   if (base && declaredBase) { try { base = new URL(declaredBase, base); } catch {} }
   let content = bodyFromHtml(html, null, null, base);
   if (!content) {
-    document.querySelectorAll(cleanup).forEach(node => node.remove());
+    cleanDocument(document, base);
     content = extractBlocks(document.querySelector('article,main') ?? document.body, base);
   }
   if (!content) throw unavailable('未能从网页提取可阅读的正文。');

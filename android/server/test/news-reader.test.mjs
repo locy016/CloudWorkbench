@@ -111,12 +111,13 @@ test('citation images preserve inline position, captions, redirected base and la
     '<html><head><base href="../media/"></head><body><article><p>' + paragraph +
     '<img src="data:image/png," data-src="scene.jpg" width="600" height="400" alt="Launch">After photo</p>' +
     '<figure><picture><source srcset="second.webp 900w"><img></picture><figcaption><p>Credit</p></figcaption></figure>' +
-    '<img src="tracker.png" width="1"><img src="http://invalid.test/a"></article></body></html>' });
+    '<div class="picinfo">Agency credit</div><div class="lineAd"><img src="ad.png"></div><button><img src="ui.png"></button><img src="tracker.png" width="1"><img src="http://invalid.test/a"></article></body></html>' });
   const body = await readCitation(url, { load, withImages: true });
-  assert.deepEqual(body.blocks.map(b => b.kind), ['paragraph', 'image', 'paragraph', 'image', 'caption']);
+  assert.deepEqual(body.blocks.map(b => b.kind), ['paragraph', 'image', 'paragraph', 'image', 'caption', 'caption']);
   assert.deepEqual(body.blocks[1], { kind: 'image', text: 'Launch', url: 'https://example.org/articles/media/scene.jpg', aspect: 1.5 });
   assert.equal(body.blocks[3].url, 'https://example.org/articles/media/second.webp');
-  assert.equal(body.blocks.at(-1).text, 'Credit');
+  assert.equal(body.blocks.at(-2).text, 'Credit');
+  assert.equal(body.blocks.at(-1).text, 'Agency credit');
   const legacy = await readCitation(url, { load });
   assert.ok(legacy.blocks.every(b => b.kind !== 'image'));
 });
