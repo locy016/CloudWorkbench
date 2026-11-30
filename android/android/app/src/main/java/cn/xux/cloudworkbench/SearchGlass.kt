@@ -1,6 +1,12 @@
 package cn.xux.cloudworkbench
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +24,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -42,27 +47,11 @@ internal class SearchBackdrop(val layer: GraphicsLayer) {
 }
 
 @Composable internal fun SearchSky(backdrop: SearchBackdrop, modifier: Modifier) {
-    Canvas(modifier.onGloballyPositioned { backdrop.origin = it.positionInRoot() }.drawWithContent {
-        backdrop.layer.record { this@drawWithContent.drawContent() }
-        drawLayer(backdrop.layer)
-    }) {
-        val w = size.width
-        val h = size.height
-        drawRect(Brush.linearGradient(listOf(Color(0xFFD3E8FF), Color(0xFFEEF6FF), Color(0xFFD2E4FF))))
-        drawRect(Brush.radialGradient(listOf(Color(0xFF91C7FF), Color.Transparent),
-            center = Offset(w * .77f, h * .20f), radius = w * .54f))
-        drawRect(Brush.radialGradient(listOf(Color(0xFFADCDFF), Color.Transparent),
-            center = Offset(w * .13f, h * .72f), radius = w * .57f))
-        // Closely spaced contour lines stay visible outside the frosted panes.
-        for (i in 0..19) {
-            val d = (i - 9) * 5.dp.toPx()
-            val line = Path().apply {
-                moveTo(-w * .15f, h * .63f + d)
-                cubicTo(w * .24f, h * .98f + d, w * .60f, h * .13f - d, w * 1.12f, h * .48f + d)
-            }
-            drawPath(line, Color.White.copy(alpha = .54f), style = Stroke(.8.dp.toPx()))
-        }
-    }
+    Image(painterResource(R.drawable.search_optics), null, contentScale = ContentScale.Crop,
+        modifier = modifier.onGloballyPositioned { backdrop.origin = it.positionInRoot() }.drawWithContent {
+            backdrop.layer.record { this@drawWithContent.drawContent() }
+            drawLayer(backdrop.layer)
+        })
 }
 
 @Composable internal fun FrostedPane(backdrop: SearchBackdrop, modifier: Modifier = Modifier,
@@ -70,24 +59,34 @@ internal class SearchBackdrop(val layer: GraphicsLayer) {
     val shape = RoundedCornerShape(23.dp)
     var position by remember { mutableStateOf(Offset.Zero) }
     Box(modifier.onGloballyPositioned { position = it.positionInRoot() }
-        .shadow(9.dp, shape, ambientColor = Accent, spotColor = Ink)
-        .clip(shape).border(1.dp, Color.White.copy(alpha = .86f), shape)) {
-        Canvas(Modifier.matchParentSize().blur(14.dp)) {
+        .shadow(6.dp, shape, ambientColor = Accent, spotColor = Accent)
+        .clip(shape).border(1.3.dp, Brush.linearGradient(listOf(Color.White, Color.White.copy(alpha=.34f),
+            Color(0xFFB5E6FF), Color.White)), shape)) {
+        Canvas(Modifier.matchParentSize().blur(12.dp)) {
             val delta = backdrop.origin - position
             translate(delta.x, delta.y) { drawLayer(backdrop.layer) }
         }
         Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
-            Color.White.copy(alpha = .78f), Color.White.copy(alpha = .53f)))))
+            Color.White.copy(alpha = .54f), Color(0xFFF0F9FF).copy(alpha = .31f)))))
         content()
     }
 }
 
-@Composable internal fun KeywordMap(topics: List<JSONObject>, selectedUrl: String?, onPick: (JSONObject) -> Unit,
+@Composable internal fun KeywordMap(topics: List<JSONObject>, selectedUrl: String?, searching: Boolean, onPick: (JSONObject) -> Unit,
     modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.TopStart) {
         val w = maxWidth
         val h = maxHeight
         val items = topics.take(5)
+        val reveal = remember { Animatable(0f) }
+        LaunchedEffect(items.map { it.optString("url") }) {
+            reveal.snapTo(0f)
+            reveal.animateTo(1f, tween(640, easing = FastOutSlowInEasing))
+        }
+        val progress = if (searching) {
+            rememberInfiniteTransition(label = "联网检索").animateFloat(0f, 1f,
+                infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "检索信号")
+        } else null
         val hub = Offset(.5f,.55f)
         val slots = when (items.size) {
             1 -> listOf(Offset(.2f,.36f))
@@ -103,17 +102,29 @@ internal class SearchBackdrop(val layer: GraphicsLayer) {
             items.forEachIndexed { i, _ ->
                 val end = point(slots[i])
                 val color = if (items[i].optString("url") == selectedUrl) Accent else Color(0xFF729DD1)
-                drawLine(color.copy(alpha = .78f), center, end, 1.2.dp.toPx())
-                drawCircle(color, 2.8.dp.toPx(), center + (end-center)*.65f)
+                val length = (reveal.value * 1.35f - i * .08f).coerceIn(0f, 1f)
+                val branch = end - center
+                drawLine(Color.White.copy(alpha=.7f), center, center + branch * length, 3.dp.toPx())
+                drawLine(color, center, center + branch * length, 1.dp.toPx())
+                drawCircle(color, 2.4.dp.toPx(), center + branch * (.65f * length))
+                progress?.let {
+                    val phase = (it.value + i * .19f) % 1f
+                    val signal = center + branch * (phase * length)
+                    drawCircle(Accent.copy(alpha=.22f), 7.dp.toPx(), signal)
+                    drawCircle(Color.White, 3.dp.toPx(), signal)
+                }
             }
         }
         val chip = (w * .27f).coerceAtMost(142.dp)
         items.forEachIndexed { index, topic ->
             val pos = slots[index]
+            val picked = topic.optString("url") == selectedUrl
+            val lift by animateFloatAsState(if (picked) 1.06f else 1f, spring(dampingRatio=.72f), label="关键词选中")
+            val tint by animateColorAsState(if (picked) Accent else Color.White.copy(alpha=.60f), label="节点颜色")
             Box(Modifier.offset(x = w*pos.x-chip/2, y = h*pos.y-24.dp).size(chip,48.dp)
-                .clickable { onPick(topic) }, contentAlignment = Alignment.Center) {
-                val picked = topic.optString("url") == selectedUrl
-                Surface(color = if (picked) Accent else Color.White.copy(alpha = .85f),
+                .graphicsLayer { scaleX=lift; scaleY=lift; alpha = (reveal.value * 1.55f - index * .10f).coerceIn(0f,1f) }
+                .clickable(enabled = !searching) { onPick(topic) }, contentAlignment = Alignment.Center) {
+                Surface(color = tint,
                     shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Color.White)) {
                     Text(topic.optString("keyword").ifBlank { topic.optString("category") },
                         Modifier.padding(horizontal = 12.dp, vertical = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -123,7 +134,9 @@ internal class SearchBackdrop(val layer: GraphicsLayer) {
         }
         val width = (w*.35f).coerceAtMost(176.dp)
         Box(Modifier.offset(x=w*hub.x-width/2, y=h*hub.y-26.dp).size(width,52.dp)
-            .background(Brush.horizontalGradient(listOf(Color(0xFF153969),Accent)), CircleShape), contentAlignment = Alignment.Center) {
+            .shadow(6.dp, CircleShape, spotColor=Accent)
+            .background(Brush.linearGradient(listOf(Color(0xFF193F76), Accent, Color(0xFF488BDA))), CircleShape)
+            .border(1.dp, Color(0xFFBDE7FF), CircleShape), contentAlignment = Alignment.Center) {
             Text("智能搜索", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if(w<360.dp) 19.sp else 24.sp)
         }
     }

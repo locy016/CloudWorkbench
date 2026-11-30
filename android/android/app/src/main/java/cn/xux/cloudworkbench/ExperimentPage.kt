@@ -1,6 +1,7 @@
 package cn.xux.cloudworkbench
 
 import androidx.core.net.toUri
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,8 +17,17 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.style.TextOverflow
-import android.os.Build
-import android.view.WindowManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -95,23 +105,35 @@ import java.util.Locale
         active -> "正在启动检索"
         else -> null
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val covered = reportOpen || topicDetail != null || source != null
+    val stageBlur by animateDpAsState(if (covered) 10.dp else 0.dp, tween(230), label = "阅读景深")
+    val arrival = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { arrival.animateTo(1f, tween(520, easing = FastOutSlowInEasing)) }
+    var editing by remember { mutableStateOf(false) }
+    val focusGlow by animateColorAsState(if (editing) Accent.copy(alpha=.60f) else Color.White.copy(alpha=.42f),
+        tween(160), label = "输入焦点")
+    BoxWithConstraints(Modifier.fillMaxSize().blur(stageBlur)) {
         SearchSky(backdrop, Modifier.matchParentSize())
         val inset = if (maxWidth < 420.dp) 12.dp else 24.dp
         val compact = maxHeight < 430.dp
+        val showSearchIcon = maxWidth > 420.dp
         val dockHeight = (maxHeight * .30f).coerceAtMost(268.dp)
         if (maxHeight >= 285.dp) {
-            KeywordMap(topics, selected?.optString("url"), { if (!active) choose(it,"question") },
+            KeywordMap(topics, selected?.optString("url"), active, { if (!active) choose(it,"question") },
                 Modifier.align(Alignment.TopCenter).widthIn(max = 850.dp).fillMaxWidth()
                     .height((maxHeight * .36f).coerceAtMost(315.dp)).padding(horizontal = inset))
         }
         Column(Modifier.align(Alignment.Center).widthIn(max = 860.dp).fillMaxWidth().padding(horizontal = inset),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            FrostedPane(backdrop, Modifier.fillMaxWidth()) {
+            FrostedPane(backdrop, Modifier.fillMaxWidth().graphicsLayer {
+                alpha = arrival.value
+                translationY = (1f - arrival.value) * 14.dp.toPx()
+            }.border(1.dp, focusGlow, RoundedCornerShape(23.dp))) {
                 Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextField(value = query, onValueChange = { draft = it.take(1500) }, readOnly = active,
-                        modifier = Modifier.weight(1f).testTag("searchQuery"),
+                        modifier = Modifier.weight(1f).testTag("searchQuery").onFocusChanged { editing = it.isFocused },
+                        leadingIcon = if (showSearchIcon) ({ Icon(Icons.Outlined.Search, null, tint = Accent) }) else null,
                         placeholder = { Text("输入搜索问题", maxLines = 1) }, maxLines = if (compact) 1 else 2,
                         trailingIcon = if (!active && query.isNotEmpty()) ({
                             IconButton({ draft = "" }) { Icon(Icons.Outlined.Close, "清空输入", Modifier.size(18.dp)) }
@@ -123,14 +145,19 @@ import java.util.Locale
                     Button(onClick = { if (active) search.cancel() else submit(false) },
                         enabled = if (active) !search.cancelPending else online && query.isNotBlank(),
                         shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Text(if (active) "取消搜索" else "搜索", maxLines = 1)
+                        AnimatedContent(active, transitionSpec = {
+                            (fadeIn(tween(160)) + slideInVertically { it/3 }) togetherWith fadeOut(tween(100))
+                        }, label = "搜索操作") { running -> Text(if (running) "取消搜索" else "搜索", maxLines = 1) }
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (status != null || result != null || (!active && job != null && !job.isNull("parent")))
+                Row(Modifier.padding(top = 7.dp).background(Color.White.copy(alpha = .68f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (active) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 status?.let { Text(it, color = Ink, style = MaterialTheme.typography.labelMedium) }
-                if (result != null) TextButton({ reportOpen = true }) {
+                if (result != null) TextButton({ focus.clearFocus(); reportOpen = true }) {
                     Icon(Icons.Outlined.Article, null, Modifier.size(16.dp)); Spacer(Modifier.width(5.dp)); Text("查看搜索结果")
                 }
                 if (!active && job != null && !job.isNull("parent")) TextButton({
@@ -140,29 +167,31 @@ import java.util.Locale
         }
         if (!compact || maxHeight >= 360.dp) {
             FrostedPane(backdrop, Modifier.align(Alignment.BottomCenter).widthIn(max = 960.dp).fillMaxWidth()
-                .padding(start = inset, end = inset, bottom = if (compact) 6.dp else 16.dp)) {
+                .padding(start = inset, end = inset, bottom = if (compact) 6.dp else 16.dp).graphicsLayer {
+                    val step = ((arrival.value - .14f)/.86f).coerceIn(0f,1f)
+                    translationY = (1f - step) * 24.dp.toPx()
+                    alpha = step
+                }) {
                 TopicDock(topics, feed?.optString("state"), generated, online, selected?.optString("url"),
-                    Modifier.heightIn(max = dockHeight)) { topicDetail = it.toString() }
+                    Modifier.heightIn(max = dockHeight)) { focus.clearFocus(); topicDetail = it.toString() }
             }
         }
     }
-    if (reportOpen && result != null) ReadingWindow("搜索结果", "关闭结果", { reportOpen = false }) {
-        SearchReport(result, job.optString("question")) { source = it.toString() }
+    ReadingWindow(result.takeIf { reportOpen }, "搜索结果", "关闭结果", source != null, { reportOpen = false }) { report ->
+        SearchReport(report, job?.optString("question").orEmpty()) { source = it.toString() }
     }
-    topicDetail?.let { raw ->
+    ReadingWindow(topicDetail, "热点选题", "关闭话题", source != null, { topicDetail = null }) { raw ->
         val item = remember(raw) { JSONObject(raw) }
-        ReadingWindow("热点选题", "关闭话题", { topicDetail = null }) {
-            Text(item.getString("category") + "   ·   " + item.getString("date"), color = Accent)
-            DeskHeading(item.getString("headline"))
-            Text(item.getString("question"), color = Ink)
-            Button({ choose(item,"question") }, enabled = !active) { Text("使用这个问题") }
-            HorizontalDivider(color = Outline)
-            Text("延伸提问", fontWeight = FontWeight.Bold, color = Muted)
-            TextButton({ choose(item,"hint") }, enabled = !active) { Text(item.getString("hint")) }
-            TextButton({ source = raw }) { Text("查看来源  ·  " + item.getString("url").toUri().host.orEmpty()) }
-        }
+        Text(item.getString("category") + "   ·   " + item.getString("date"), color = Accent)
+        DeskHeading(item.getString("headline"))
+        Text(item.getString("question"), color = Ink)
+        Button({ choose(item,"question") }, enabled = !active) { Text("使用这个问题") }
+        HorizontalDivider(color = Outline)
+        Text("延伸提问", fontWeight = FontWeight.Bold, color = Muted)
+        TextButton({ choose(item,"hint") }, enabled = !active) { Text(item.getString("hint")) }
+        TextButton({ source = raw }) { Text("查看来源  ·  " + item.getString("url").toUri().host.orEmpty()) }
     }
-    source?.let { raw -> SourceDetail(remember(raw) { JSONObject(raw) }) { source = null } }
+    SourceDetail(source) { source = null }
 }
 
 @Composable private fun TopicDock(topics: List<JSONObject>, status: String?, generated: Long, online: Boolean,
@@ -172,18 +201,22 @@ import java.util.Locale
             Text("热点选题", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
             val time = if (generated > 0L) SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(generated)) else ""
             Text(if (!online) "离线" else if (status == "refreshing") "更新中" else if (status == "unavailable") "更新暂不可用"
-                else if (time.isNotBlank()) "$time 更新" else "", style = MaterialTheme.typography.labelSmall, color = Muted)
+                else if (time.isNotBlank()) "$time 更新" else "", style = MaterialTheme.typography.labelSmall, color = Ink)
         }
         if (topics.isEmpty()) Text(if (!online) "连接后可获取话题" else if (status == "unavailable") "暂未取得可核验的话题"
-            else "正在整理近期新闻…", Modifier.padding(vertical = 8.dp), color = Muted)
+            else "正在整理近期新闻…", Modifier.padding(vertical = 8.dp), color = Ink)
         else LazyColumn {
             items(topics, key = { it.getString("url") }) { item ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onOpen(item) },
+                val selectedTint by animateColorAsState(if (item.optString("url") == selected)
+                    Color.White.copy(alpha=.34f) else Color.Transparent, label="选题高亮")
+                Row(Modifier.animateItem().fillMaxWidth().heightIn(min = 48.dp)
+                    .background(selectedTint, RoundedCornerShape(10.dp)).clickable { onOpen(item) }
+                    .padding(horizontal=6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(6.dp).background(if (item.optString("url") == selected) Accent else Color(0xFF84ABDD), CircleShape))
                     Text(item.getString("headline"), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.Medium, color = Ink)
-                    Text(item.getString("category"), style = MaterialTheme.typography.labelSmall, color = Muted)
+                    Text(item.getString("category"), style = MaterialTheme.typography.labelSmall, color = Ink)
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = Accent)
                 }
             }
@@ -191,31 +224,44 @@ import java.util.Locale
     }
 }
 
-@Composable private fun ReadingWindow(label: String, dismissLabel: String, dismiss: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit) {
+@Composable private fun <T : Any> ReadingWindow(item: T?, label: String, dismissLabel: String, covered: Boolean,
+    dismiss: () -> Unit, content: @Composable ColumnScope.(T) -> Unit) {
+    var previous by remember { mutableStateOf<T?>(null) }
+    val motion = remember { Animatable(0f) }
+    SideEffect { if (item != null) previous = item }
+    LaunchedEffect(item != null) {
+        motion.animateTo(if (item != null) 1f else 0f, tween(if (item != null) 270 else 170, easing = FastOutSlowInEasing))
+        if (item == null) previous = null
+    }
+    val displayed = item ?: previous ?: return
+    val blur by animateDpAsState(if (covered) 8.dp else 0.dp, tween(220), label = "下层窗口虚化")
+    val depth by animateFloatAsState(if (covered) .97f else 1f, tween(220), label = "窗口层级")
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window) {
-            if (Build.VERSION.SDK_INT >= 31 && window != null) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.attributes = window.attributes.apply { blurBehindRadius = 18 }
-            }
-            window?.setDimAmount(.24f)
+            window?.setWindowAnimations(0)
+            window?.setDimAmount(0f)
             onDispose { }
         }
         BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Box(Modifier.matchParentSize().pointerInput(dismiss) { detectTapGestures { dismiss() } })
-            Surface(Modifier.padding(16.dp).widthIn(max = 810.dp).fillMaxWidth().heightIn(max = maxHeight * .86f),
-                color = Color(0xF3F5F9FF), shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.dp, Color.White), shadowElevation = 12.dp) {
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = motion.value }
+                .background(Color(0x24203E70)).pointerInput(dismiss) { detectTapGestures { dismiss() } })
+            Surface(Modifier.padding(16.dp).widthIn(max = 810.dp).fillMaxWidth().heightIn(max = maxHeight * .86f)
+                .graphicsLayer {
+                    alpha = motion.value
+                    scaleX = (.96f + .04f * motion.value) * depth
+                    scaleY = scaleX
+                    translationY = (1f - motion.value) * 22.dp.toPx()
+                }.blur(blur), color = Color(0xAAF1F7FF), shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.2.dp, Brush.linearGradient(listOf(Color.White, Color(0x80CAF0FF), Color.White)))) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Accent)
                         IconButton(dismiss) { Icon(Icons.Outlined.Close, dismissLabel) }
                     }
-                    HorizontalDivider(color = Outline)
+                    HorizontalDivider(color = Color.White.copy(alpha=.76f))
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) { content(displayed) }
                 }
             }
         }
@@ -249,7 +295,7 @@ import java.util.Locale
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items.forEachIndexed { pos, cell ->
                             val col = group * across + pos
-                            Column(Modifier.weight(1f).background(Color.White, RoundedCornerShape(8.dp)).padding(14.dp),
+                            Column(Modifier.weight(1f).background(Color.White.copy(alpha=.49f), RoundedCornerShape(12.dp)).padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 if (columns.length() > 0) {
                                     Box(Modifier.size(30.dp, 3.dp).background(if (col % 2 == 0) Accent else Color(0xFF1294C9)))
@@ -297,10 +343,11 @@ private fun evidenceLabel(source: JSONObject) = when (source.optString("status")
     else -> "原网页暂无法核验"
 }
 
-@Composable private fun SourceDetail(item: JSONObject, close: () -> Unit) {
+@Composable private fun SourceDetail(raw: String?, close: () -> Unit) {
     val uri = LocalUriHandler.current
-    var error by remember(item) { mutableStateOf(false) }
-    ReadingWindow("引用来源", "关闭来源", close) {
+    var error by remember(raw) { mutableStateOf(false) }
+    ReadingWindow(raw, "引用来源", "关闭来源", false, close) { value ->
+        val item = remember(value) { JSONObject(value) }
         DeskHeading(item.getString("title"))
         Text(evidenceLabel(item), color = Accent, fontWeight = FontWeight.Bold)
         Text(item.getString("quote"), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)
