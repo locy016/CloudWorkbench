@@ -17,6 +17,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -38,21 +40,37 @@ import kotlin.random.Random
 
 private const val cycle = 90f
 private data class Star(val x: Float, val y: Float, val radius: Float, val phase: Float, val beats: Int)
-private data class Meteor(val start: Float, val duration: Float, val x: Float, val y: Float, val reach: Float, val slope: Float)
+private data class Meteor(val start: Float, val duration: Float, val x: Float, val y: Float, val dx: Float, val dy: Float, val tailFraction: Float)
 
-private class NightSky(seed: Int) {
+private class NightSky(private val seed: Int) {
     private val random = Random(seed)
     val stars = List(196) {
         Star(random.nextFloat(), random.nextFloat(), .45f + random.nextFloat()*1.05f,
             random.nextFloat()*6.28f, random.nextInt(12,39))
     }
-    val meteors = buildList {
-        var start = 1.5f
-        while (start < cycle-1.5f) {
-            add(Meteor(start, .8f + random.nextFloat()*.5f, .25f + random.nextFloat()*.73f,
-                .03f + random.nextFloat()*.52f, .17f + random.nextFloat()*.18f, .32f + random.nextFloat()*.39f))
-            start += 4.4f + random.nextFloat()*5.3f
+    private var lastEpoch = -1
+    private var schedule = emptyList<Meteor>()
+
+    fun meteors(epoch: Int): List<Meteor> {
+        if (epoch == lastEpoch) return schedule
+        val rng = Random(seed + epoch * 31)
+        schedule = buildList {
+            var start = .9f + rng.nextFloat() * 1.8f
+            while (start < cycle - 1.6f) {
+                for (cell in (0..8).shuffled(rng)) {
+                    if (start >= cycle - 1.6f) break
+                    val x = (cell % 3 + .07f + rng.nextFloat() * .86f) / 3
+                    val y = (cell / 3 + .07f + rng.nextFloat() * .86f) / 3
+                    val angle = rng.nextDouble(0.0, 2 * PI)
+                    val reach = .18f + rng.nextFloat() * .28f
+                    add(Meteor(start, .70f + rng.nextFloat() * .76f, x, y,
+                        reach * cos(angle).toFloat(), reach * sin(angle).toFloat(), .26f + rng.nextFloat() * .20f))
+                    start += 3.9f + rng.nextFloat() * 5.7f
+                }
+            }
         }
+        lastEpoch = epoch
+        return schedule
     }
 }
 
@@ -115,8 +133,8 @@ private class Globe(bitmap: Bitmap) {
     val resources = LocalContext.current.resources
     val dust = remember(resources) { BitmapFactory.decodeResource(resources, R.drawable.search_dust).asImageBitmap() }
     val globe = remember(resources) { Globe(BitmapFactory.decodeResource(resources,R.drawable.search_earth)) }
-    val time = rememberInfiniteTransition(label="星空时钟").animateFloat(0f,cycle,
-        infiniteRepeatable(tween((cycle*1000).toInt(), easing=LinearEasing)),label="地球自转")
+    val time = rememberInfiniteTransition(label="星空时钟").animateFloat(0f,cycle*360,
+        infiniteRepeatable(tween((cycle*360*1000).toInt(), easing=LinearEasing)),label="地球自转")
     val seconds = remember(time) { derivedStateOf { (time.value*24).toInt()/24f } }
     Canvas(modifier.onGloballyPositioned { backdrop.origin = it.positionInRoot() }.drawWithContent {
         backdrop.layer.record { this@drawWithContent.drawContent() }
@@ -128,6 +146,8 @@ private class Globe(bitmap: Bitmap) {
         val radius=minOf(w*.24f,h*.215f)
         val night=Brush.linearGradient(listOf(Color(0xFF07152F),Color(0xFF112C55),Color(0xFF050D22)))
         val nebula=Brush.radialGradient(listOf(Color(0x66375FA6),Color.Transparent),Offset(w*.8f,h*.28f),w*.75f)
+        val vignette = Brush.radialGradient(0f to Color.Transparent, .49f to Color.Transparent,
+            .78f to Color(0x66030A18), 1f to Color(0xC7020612), center = Offset(.50f,.44f), radius = .67f)
         val dustSize = IntSize((w*1.09f).toInt(), (h*1.09f).toInt())
         val atmosphere=Brush.radialGradient(0f to Color.Transparent,.78f to Color.Transparent,
             .88f to Color(0x6567BDFF),.94f to Color(0x222766B1),1f to Color.Transparent,center=center,radius=radius*1.13f)
@@ -137,7 +157,8 @@ private class Globe(bitmap: Bitmap) {
             .96f to Color(0x3359ADFF),1f to Color(0xB69DDEFF),center=center,radius=radius)
         onDrawBehind {
             val animate=ValueAnimator.areAnimatorsEnabled()
-            val t=if (animate) seconds.value else 0f
+            val elapsed = if (animate) seconds.value else 0f
+            val t = elapsed % cycle
             drawRect(night)
             drawRect(nebula)
             val phase = t * (2 * PI / cycle).toFloat()
@@ -157,12 +178,12 @@ private class Globe(bitmap: Bitmap) {
                 }
                 drawCircle(Color(0xFFE3F4FF).copy(alpha=twinkle),r,pos)
             }
-            if (animate) sky.meteors.forEach { m ->
+            if (animate) sky.meteors((elapsed / cycle).toInt()).forEach { m ->
                 val p=(t-m.start)/m.duration
                 if (p in 0f..1f) {
-                    val travel=Offset(-w*m.reach,w*m.reach*m.slope)
-                    val head=Offset(w*m.x,h*m.y)+travel*p
-                    val tail=head-travel*(p.coerceAtMost(.39f))
+                    val travel = Offset(m.dx, m.dy) * size.minDimension
+                    val head = Offset(w*m.x,h*m.y) + travel * (p - .5f)
+                    val tail=head-travel*(p.coerceAtMost(m.tailFraction))
                     if (head!=tail) {
                         val glow=sin(PI*p).toFloat()
                         val trail=Brush.linearGradient(listOf(Color.Transparent,Color(0xFFCBEDFF).copy(alpha=glow)),tail,head)
@@ -177,6 +198,7 @@ private class Globe(bitmap: Bitmap) {
             drawCircle(dusk,radius,center)
             drawCircle(limb,radius,center)
             drawCircle(Color(0x66BEEAFF),radius,center,style=Stroke(.8.dp.toPx()))
+            withTransform({ scale(w, h, Offset.Zero) }) { drawRect(vignette, size = Size(1f, 1f)) }
         }
     }) {}
 }

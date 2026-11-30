@@ -1,6 +1,9 @@
 package cn.xux.cloudworkbench
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -19,7 +22,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 
-internal data class NewsBodyBlock(val kind: String, val text: String)
+internal data class NewsBodyBlock(val kind: String, val text: String, val image: CitationMedia? = null)
+internal data class CitationMedia(val url: String, val key: String, val aspect: Float?)
 internal data class NewsArticleBody(val blocks: List<NewsBodyBlock>, val truncated: Boolean, val language: String?, val title: String? = null)
 
 @Composable
@@ -70,7 +74,7 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
             start until until
         }.collect { range ->
             try {
-                val chunks = range.flatMap { index -> newsParagraphChunks(content[index].text) }
+                val chunks = range.filter { content[it].image == null }.flatMap { index -> newsParagraphChunks(content[index].text) }
                 val title = if (range.first == 0 && feed.translations.get(article, target) == null) titleChunks else emptyList()
                 feed.translations.translateParagraphs(title + chunks, target)
                 translationError = false
@@ -133,6 +137,10 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
                             }
                         }
                         itemsIndexed(content) { index, block ->
+                            if (block.image != null) {
+                                ArticleImage(block.image, block.text, feed, connected)
+                                return@itemsIndexed
+                            }
                             val chunks = remember(block.text) { newsParagraphChunks(block.text) }
                             val translated = if (canTranslate && !showOriginal) feed.translations.paragraph(chunks, target)
                                 ?.takeUnless { it == chunks.joinToString(" ") } else null
@@ -141,10 +149,10 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
                             )) {
                                 SelectionContainer {
                                     val style = if (block.kind == "heading") MaterialTheme.typography.titleMedium
-                                        else MaterialTheme.typography.bodyLarge
+                                        else if (block.kind == "caption") MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyLarge
                                     val prefix = if (block.kind == "bullet") "• " else ""
                                     Text(prefix + (translated ?: block.text), Modifier.testTag(
-                                        if (translated == null) "newsReaderBlock" else "newsReaderTranslatedBlock"), style = style)
+                                        if (translated == null) "newsReaderBlock" else "newsReaderTranslatedBlock"), style = style, color = if (block.kind == "caption") Muted else Color.Unspecified)
                                 }
                             }
                         }
@@ -154,6 +162,41 @@ internal fun NewsArticleReader(article: NewsArticle, feed: NewsFeed, connected: 
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ArticleImage(media: CitationMedia, alt: String, feed: NewsFeed, connected: Boolean) {
+    var bitmap by remember(media) { mutableStateOf(feed.cachedImage(media)) }
+    var failed by remember(media) { mutableStateOf(false) }
+    var attempt by remember(media) { mutableIntStateOf(0) }
+    LaunchedEffect(media, connected, attempt) {
+        if (!connected || bitmap != null) return@LaunchedEffect
+        failed = false
+        try {
+            bitmap = feed.readImage(media)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    val loaded = bitmap
+    val ratio = loaded?.let { it.width.toFloat() / it.height } ?: media.aspect ?: 1.6f
+    Surface(Modifier.widthIn(max = 720.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f)) {
+        Box(Modifier.heightIn(max = 520.dp).aspectRatio(ratio.coerceIn(.45f, 5f)), contentAlignment = Alignment.Center) {
+            if (loaded != null) {
+                Image(loaded.asImageBitmap(), alt.ifBlank { "原文配图" }, Modifier.fillMaxSize().testTag("citationImageLoaded"),
+                    contentScale = ContentScale.Fit)
+            } else if (failed || !connected) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(alt.ifBlank { "原文配图" }, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                    if (connected) TextButton(onClick = { attempt++ }) { Text("重试加载配图") }
+                    else Text("连接后加载配图", color = Muted)
+                }
+            } else CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
         }
     }
 }

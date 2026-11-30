@@ -29,9 +29,9 @@ function articleUrl(value, hosts, base) {
   return null;
 }
 
-export async function readPage(url, { hosts, lookup, json = false }) {
+export async function readPage(url, { hosts, lookup, json = false, image = false, location = false, redirectUrl }) {
   const signal = AbortSignal.timeout(8_000);
-  const types = json ? ['application/json'] : ['text/html', 'application/xhtml+xml'];
+  const types = image ? ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'] : json ? ['application/json'] : ['text/html', 'application/xhtml+xml'];
   for (let redirects = 0; redirects <= 2; redirects++) {
     const response = await new Promise((resolve, reject) => {
       get(url, { lookup, family: 4, autoSelectFamily: false, agent: false, signal,
@@ -41,7 +41,7 @@ export async function readPage(url, { hosts, lookup, json = false }) {
     if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
       response.destroy();
       if (!response.headers.location) throw unavailable('网页要求跳转，但未返回目标地址。');
-      url = articleUrl(response.headers.location, hosts, url);
+      url = redirectUrl ? redirectUrl(new URL(response.headers.location, url).href) : articleUrl(response.headers.location, hosts, url);
       if (!url) throw unavailable('网页跳转到了允许读取的来源范围之外。');
       continue;
     }
@@ -54,14 +54,17 @@ export async function readPage(url, { hosts, lookup, json = false }) {
     let size = 0;
     for await (const chunk of response) {
       size += chunk.length;
-      if (size > maxPageBytes) throw unavailable('网页超过单次读取的 2 MiB 上限。');
+      if (image && size > 4 * 1024 * 1024) throw unavailable('配图超过 4 MiB。');
+      if (!image && size > maxPageBytes) throw unavailable('网页超过单次读取的 2 MiB 上限。');
       chunks.push(chunk);
     }
     const bytes = Buffer.concat(chunks);
+    if (image) return bytes;
     const charset = !json && !/;\s*charset\s*=/i.test(type)
       ? /<meta\b[^>]*\bcharset\s*=\s*["']?([\w.-]+)/i.exec(bytes.subarray(0, 8_192).toString('latin1'))?.[1]
       : null;
-    return decodeResource(bytes, charset ? `${type}; charset=${charset}` : type, json ? 'json' : 'html');
+    const content = decodeResource(bytes, charset ? `${type}; charset=${charset}` : type, json ? 'json' : 'html');
+    return location ? { content, url } : content;
   }
   throw unavailable('网页连续跳转，超过读取上限。');
 }
@@ -76,15 +79,47 @@ function titleMatches(expected, actual) {
   return tokens.length > 0 && tokens.filter(token => present.has(token)).length >= Math.ceil(tokens.length * 0.65);
 }
 
-function* readableBlocks(container, block = { kind: null, value: '' }) {
+function articleImage(node, base) {
+  const width = Number.parseInt(node.getAttribute('width'), 10);
+  const height = Number.parseInt(node.getAttribute('height'), 10);
+  if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) return null;
+  const srcset = element => (element?.getAttribute('data-srcset') || element?.getAttribute('srcset') || '')
+    .split(',').map(entry => entry.trim().split(/\s+/)).filter(([url]) => url && !url.startsWith('data:'))
+    .sort((a, b) => Math.abs((parseInt(a[1]) || 1) - 900) - Math.abs((parseInt(b[1]) || 1) - 900))
+    .map(([url]) => url);
+  const picture = node.parentElement?.tagName === 'PICTURE' ? node.parentElement : null;
+  const candidates = [node.getAttribute('data-src'), node.getAttribute('data-original'), node.getAttribute('data-lazy-src'),
+    ...srcset(node), ...srcset(picture?.querySelector('source')), node.getAttribute('src')];
+  for (const candidate of candidates.filter(Boolean)) {
+    try {
+      const url = new URL(candidate, base);
+      if (url.protocol !== 'https:' || url.username || url.password || url.port || url.href.length > 3500) continue;
+      url.hash = '';
+      return { kind: 'image', text: text(node.getAttribute('alt')).slice(0, 400), url: url.href,
+        ...(width > 0 && height > 0 ? { aspect: width / height } : {}) };
+    } catch {}
+  }
+  return null;
+}
+
+function* readableBlocks(container, base, block = { kind: null, value: '' }) {
   for (const node of container.childNodes) {
     if (node.nodeType === 3) { if (block.kind) block.value += node.textContent; continue; }
     if (node.nodeType !== 1) continue;
     const tag = node.tagName;
     if (tag === 'BR') { block.value += ' '; continue; }
-    const kind = blockKinds.get(tag);
+    if (base && tag === 'IMG') {
+      const image = articleImage(node, base);
+      if (image) {
+        if (text(block.value)) yield { kind: block.kind, text: text(block.value) };
+        block.value = '';
+        yield image;
+      }
+      continue;
+    }
+    const kind = base && tag === 'FIGCAPTION' ? 'caption' : blockKinds.get(tag);
     if (!kind) {
-      yield* readableBlocks(node, block);
+      yield* readableBlocks(node, base, block);
       continue;
     }
     const before = text(block.value);
@@ -94,39 +129,42 @@ function* readableBlocks(container, block = { kind: null, value: '' }) {
       const cells = [...node.querySelectorAll('th,td')].map(cell => text(cell.textContent)).filter(Boolean);
       if (cells.length) yield { kind, text: cells.join(' · ') };
     } else {
-      const nested = { kind: tag === 'P' && (block.kind === 'bullet' || block.kind === 'quote') ? block.kind : kind, value: '' };
-      yield* readableBlocks(node, nested);
+      const nested = { kind: tag === 'P' && ['bullet', 'quote', 'caption'].includes(block.kind) ? block.kind : kind, value: '' };
+      yield* readableBlocks(node, base, nested);
       const after = text(nested.value);
       if (after) yield { kind: nested.kind, text: after };
     }
   }
 }
 
-function extractBlocks(container) {
+function extractBlocks(container, base) {
   let chars = 0;
   let truncated = false;
   const blocks = [];
-  for (const { kind, text: value } of readableBlocks(container)) {
+  let images = 0;
+  for (const row of readableBlocks(container, base)) {
+    const { kind, text: value } = row;
+    if (kind === 'image' && ++images > 32) continue;
     if (blocks.length === maxBlocks || chars === maxText) {
       truncated = true;
       break;
     }
     const remaining = maxText - chars;
     const end = /[\ud800-\udbff]/.test(value[remaining - 1] ?? '') ? remaining - 1 : remaining;
-    if (end > 0) blocks.push({ kind, text: value.slice(0, end) });
+    if (end > 0) blocks.push({ ...row, text: value.slice(0, end) });
     chars += Math.min(remaining, value.length);
     if (value.length > remaining) {
       truncated = true;
       break;
     }
   }
-  return chars >= 80 && blocks.some(block => block.kind !== 'heading') ? { blocks, truncated } : null;
+  return chars >= 80 && blocks.some(block => !['image', 'heading', 'caption'].includes(block.kind)) ? { blocks, truncated } : null;
 }
 
 const cleanup = 'script,style,noscript,template,nav,aside,footer,form,iframe,svg,[hidden],[aria-hidden="true"],' +
   '.share-links,.social-share,.gem-c-share-links,.field--name-field-social-media';
 
-function bodyFromHtml(html, expectedTitle, trustedTitle = null) {
+function bodyFromHtml(html, expectedTitle, trustedTitle = null, base = null) {
   const { document } = parseHTML(html);
   const titles = [trustedTitle, document.querySelector('meta[property="og:title"]')?.getAttribute('content'),
     document.querySelector('h1')?.textContent, document.title].map(text);
@@ -134,25 +172,36 @@ function bodyFromHtml(html, expectedTitle, trustedTitle = null) {
   document.querySelectorAll(cleanup).forEach(node => node.remove());
   if (trustedTitle) return extractBlocks(document);
   const primary = document.querySelector('.govuk-govspeak, .field--name-body, #contentarea, .ecl-editorial-article');
+  if (base && !primary) {
+    const article = document.querySelector('article');
+    if (article?.querySelector('img')) {
+      const extracted = extractBlocks(article, base);
+      if (extracted) return extracted;
+    }
+  }
   if (primary) {
-    const extracted = extractBlocks(primary);
+    const extracted = extractBlocks(primary, base);
     if (extracted) return extracted;
   }
   const article = new Readability(document, { maxElemsToParse: 12_000, charThreshold: 80 }).parse();
   if (!article?.content) return null;
   const cleaned = parseHTML(article.content).document;
   cleaned.querySelectorAll(cleanup).forEach(node => node.remove());
-  return extractBlocks(cleaned);
+  return extractBlocks(cleaned, base);
 }
 
-export async function readCitation(url, { lookup, load = readPage }) {
-  const html = await load(url, { hosts: [url.hostname], lookup });
+export async function readCitation(url, { lookup, load = readPage, withImages = false }) {
+  const loaded = await load(url, { hosts: [url.hostname], lookup, location: true });
+  const html = typeof loaded === 'string' ? loaded : loaded.content;
   const { document } = parseHTML(html);
   const title = text(document.querySelector('h1')?.textContent || document.title);
-  let content = bodyFromHtml(html, null);
+  let base = withImages ? loaded.url || url : null;
+  const declaredBase = document.querySelector('base[href]')?.getAttribute('href');
+  if (base && declaredBase) { try { base = new URL(declaredBase, base); } catch {} }
+  let content = bodyFromHtml(html, null, null, base);
   if (!content) {
     document.querySelectorAll(cleanup).forEach(node => node.remove());
-    content = extractBlocks(document.querySelector('article,main') ?? document.body);
+    content = extractBlocks(document.querySelector('article,main') ?? document.body, base);
   }
   if (!content) throw unavailable('未能从网页提取可阅读的正文。');
   const sample = content.blocks.slice(0, 12).map(b => b.text).join(' ');

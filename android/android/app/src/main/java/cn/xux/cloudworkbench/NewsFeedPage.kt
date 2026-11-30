@@ -1,6 +1,14 @@
 package cn.xux.cloudworkbench
 
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -118,6 +126,32 @@ internal class NewsFeed(prefs: SharedPreferences, private val connection: () -> 
         }
     }
 
+    private val imageSlots = Semaphore(2)
+    private val images = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+
+    fun cachedImage(media: CitationMedia): Bitmap? = images.get(media.key)
+
+    suspend fun readImage(media: CitationMedia): Bitmap = imageSlots.withPermit {
+        cachedImage(media)?.let { return@withPermit it }
+        val transport = connection() ?: throw IOException("SSH 连接已断开")
+        val response = transport.request("/v1/search/article/image", JSONObject().put("url", media.url).put("key", media.key))
+        val bitmap = withContext(Dispatchers.Default) {
+            val bytes = Base64.decode(response.getString("data"), Base64.DEFAULT)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            require(opts.outWidth > 0 && opts.outHeight > 0)
+            opts.inJustDecodeBounds = false
+            while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 1800)
+                opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: throw IOException("配图解码失败")
+        }
+        check(transport === connection())
+        images.put(media.key, bitmap)
+        bitmap
+    }
+
     fun cachedArticle(id: String?): NewsArticleBody? = id?.let(articleCache::get)
 
     suspend fun readArticle(id: String, citation: SearchArticleRef? = null): NewsArticleBody {
@@ -125,7 +159,7 @@ internal class NewsFeed(prefs: SharedPreferences, private val connection: () -> 
         val transport = connection() ?: throw IOException("SSH 连接已断开")
         val path = "/v1/server-data/news/article?id=$id"
         suspend fun fetch() = if (citation == null) transport.sync(path) else
-            transport.request("/v1/search/article", JSONObject().put("jobId", citation.jobId).put("url", citation.url))
+            transport.request("/v1/search/article", JSONObject().put("jobId", citation.jobId).put("url", citation.url).put("withImages", true))
         suspend fun read() = try {
             fetch()
         } catch (error: GatewayException) {
@@ -150,7 +184,10 @@ internal class NewsFeed(prefs: SharedPreferences, private val connection: () -> 
         val rows = response.getJSONArray("blocks")
         require(rows.length() in 1..500)
         val blocks = rows.objects().map { row ->
-            NewsBodyBlock(row.getString("kind"), row.getString("text")).also { require(it.text.isNotBlank()) }
+            val kind = row.getString("kind")
+            val media = if (kind == "image" && citation != null) CitationMedia(row.getString("url"), row.getString("key"),
+                row.optDouble("aspect").takeIf { it.isFinite() && it > 0 }?.toFloat()) else null
+            NewsBodyBlock(kind, row.getString("text"), media).also { require(it.image != null || it.text.isNotBlank()) }
         }
         require(blocks.sumOf { it.text.length } <= 80_000)
         val language = response.optString("language").takeUnless { response.isNull("language") || it.isBlank() }

@@ -616,4 +616,6 @@ test('search original reader requires SSH and a URL present in the chosen report
   const body = { jobId, url: 'https://example.org/another' };
   assert.equal((await call('/v1/search/article', body)).status, 401);
   assert.equal((await call('/v1/search/article', body, {Authorization:'SSH test'})).status, 404);
+  assert.equal((await call('/v1/search/article/image', {url: body.url, key: '0'.repeat(64)},
+    {Authorization:'SSH test'})).status, 403);
 });

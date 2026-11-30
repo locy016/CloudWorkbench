@@ -1,7 +1,6 @@
 package cn.xux.cloudworkbench
 
 import androidx.core.net.toUri
-import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
@@ -15,7 +14,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -90,8 +88,6 @@ import org.json.JSONObject
     val arrival = remember { Animatable(0f) }
     LaunchedEffect(Unit) { arrival.animateTo(1f, tween(520, easing = FastOutSlowInEasing)) }
     var editing by remember { mutableStateOf(false) }
-    val focusGlow by animateColorAsState(if (editing) Accent.copy(alpha=.60f) else Color.White.copy(alpha=.42f),
-        tween(160), label = "输入焦点")
     BoxWithConstraints(Modifier.fillMaxSize().blur(stageBlur).captureForReport(reportBackdrop, covered)) {
         SearchSky(backdrop, Modifier.matchParentSize())
         val inset = if (maxWidth < 420.dp) 12.dp else 24.dp
@@ -103,7 +99,7 @@ import org.json.JSONObject
             FrostedPane(backdrop, Modifier.fillMaxWidth().graphicsLayer {
                 alpha = arrival.value
                 translationY = (1f - arrival.value) * 14.dp.toPx()
-            }.border(1.dp, focusGlow, RoundedCornerShape(23.dp))) {
+            }, focused = editing) {
                 Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextField(value = query, onValueChange = { draft = it.take(1500) }, readOnly = active,

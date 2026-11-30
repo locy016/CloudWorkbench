@@ -103,3 +103,20 @@ test('search reader extracts cited HTML as text without a news catalog entry', a
   assert.ok(body.blocks.some(block => block.text.includes('source paragraph')));
   assert.ok(body.blocks.every(block => !block.text.includes('hidden script')));
 });
+
+test('citation images preserve inline position, captions, redirected base and lazy sources', async () => {
+  const { readCitation } = await import('../src/news-reader.mjs');
+  const url = new URL('https://example.org/old');
+  const load = async () => ({ url: new URL('https://example.org/articles/a/'), content:
+    '<html><head><base href="../media/"></head><body><article><p>' + paragraph +
+    '<img src="data:image/png," data-src="scene.jpg" width="600" height="400" alt="Launch">After photo</p>' +
+    '<figure><picture><source srcset="second.webp 900w"><img></picture><figcaption><p>Credit</p></figcaption></figure>' +
+    '<img src="tracker.png" width="1"><img src="http://invalid.test/a"></article></body></html>' });
+  const body = await readCitation(url, { load, withImages: true });
+  assert.deepEqual(body.blocks.map(b => b.kind), ['paragraph', 'image', 'paragraph', 'image', 'caption']);
+  assert.deepEqual(body.blocks[1], { kind: 'image', text: 'Launch', url: 'https://example.org/articles/media/scene.jpg', aspect: 1.5 });
+  assert.equal(body.blocks[3].url, 'https://example.org/articles/media/second.webp');
+  assert.equal(body.blocks.at(-1).text, 'Credit');
+  const legacy = await readCitation(url, { load });
+  assert.ok(legacy.blocks.every(b => b.kind !== 'image'));
+});

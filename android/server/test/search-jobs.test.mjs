@@ -129,3 +129,18 @@ test('a waiting reader wakes on a new section, cancellation, or client disconnec
   jobs.cancel(job.id);
   assert.equal((await cancelled).state, 'cancelled');
 });
+
+test('rechecks a follow-up when no live lookup ran and expands duplicated explicit finding references', async () => {
+  let attempts = 0;
+  const source = { ...sample.sources[0], id: 'f1' };
+  const produce = async (input, signal, progress, prompt, schema, publish) => {
+    if (++attempts === 1) throw Object.assign(new Error(), { code: 'SEARCH_REQUIRED' });
+    publish({ ...source, heading: '依据', text: '本轮检索结论' });
+    return { ...sample, sources: [source], rows: [{ label: '复查', cells: [{ text: '', refs: ['f1'] }] }] };
+  };
+  const result = await runSearch({}, new AbortController().signal, () => {}, produce, async () => source.quote);
+  assert.equal(attempts, 2);
+  assert.equal(result.rows[0].cells[0].text, '本轮检索结论');
+  assert.equal(result.sources.length, 1);
+  assert.equal(result.sources[0].status, 'matched');
+});

@@ -7,12 +7,12 @@ import { configureHttpTransport, respondJson } from './http-transport.mjs';
 import { privateLoopback } from './mobile-session.mjs';
 import { exchangeRates } from './exchange-rates.mjs';
 import { newsSourceCatalog, checkUrl, publicLookup } from './news-sources.mjs';
-import { readCitation } from './news-reader.mjs';
+import { readCitation, readPage } from './news-reader.mjs';
 import { codexModels } from './models.mjs';
 import { buildStatus, isId, requestPattern } from './build-status.mjs';
 import { releaseRunId } from './release-approvals.mjs';
 import { createServer } from 'node:http';
-import { timingSafeEqual, randomUUID, createHash } from 'node:crypto';
+import { timingSafeEqual, randomUUID, createHash, createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, realpath, statfs, mkdir, writeFile, unlink } from 'node:fs/promises';
@@ -68,6 +68,9 @@ export class Gateway {
     const actual = Buffer.from(header || ''); const expected = Buffer.from(`Bearer ${this.token}`);
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   }
+  imageKey(subject, address) {
+    return createHmac('sha256', this.token).update(JSON.stringify(['citation-image', subject, address])).digest('hex');
+  }
   async body(req, maximum = MAX_BODY) {
     let length = 0; const chunks = [];
     for await (const data of req) { length += data.length; if (length > maximum) throw fail(413, '请求过大'); chunks.push(data); }
@@ -116,7 +119,7 @@ export class Gateway {
         if (url.search) throw fail(400, '搜索接口不接受查询参数');
         if (req.method === 'GET' && path === '/v1/search/topics') return respond(200, this.topicDesk.snapshot());
         if (req.method === 'POST' && path === '/v1/search/article') {
-          const { jobId, url: address } = await this.body(req, 5000);
+          const { jobId, url: address, withImages } = await this.body(req, 5000);
           if (typeof address !== 'string' || (jobId != null && typeof jobId !== 'string'))
             throw fail(400, '来源标识无效');
           const sources = jobId == null ? this.topicDesk.snapshot().topics : this.search.get(jobId).result?.sources;
@@ -124,11 +127,23 @@ export class Gateway {
           let target;
           try { target = checkUrl(address, true); } catch { throw fail(400, '来源地址不可读取'); }
           try {
-            const content = await readCitation(target, { lookup: publicLookup });
+            const content = await readCitation(target, { lookup: publicLookup, withImages: withImages === true });
+            for (const block of content.blocks) {
+              if (block.kind === 'image') block.key = this.imageKey(subject, block.url);
+            }
             return respond(200, { id: address, ...content });
           } catch (error) {
             throw fail(503, error.readReason || '网关暂未取得这篇原文，请稍后重试');
           }
+        }
+        if (req.method === 'POST' && path === '/v1/search/article/image') {
+          const { url, key } = await this.body(req, 6000);
+          if (typeof url !== 'string' || typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key) ||
+              !timingSafeEqual(Buffer.from(key), Buffer.from(this.imageKey(subject, url)))) throw fail(403, '配图凭据无效');
+          try {
+            const bytes = await readPage(checkUrl(url), { lookup: publicLookup, image: true, redirectUrl: checkUrl });
+            return respond(200, { data: bytes.toString('base64') });
+          } catch (error) { throw fail(503, error.readReason || '来源配图暂时无法读取'); }
         }
         if (req.method === 'POST' && path === '/v1/search') return respond(202, this.search.start(await this.body(req, 12000)));
         const watch = /^\/v1\/search\/([a-f0-9-]{36})\/updates\/(\d{1,12})$/.exec(path);
