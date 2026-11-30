@@ -12,7 +12,7 @@ internal fun ComposeTestRule.openWorkbenchTab(name: String) {
     onNodeWithTag("menuToggle").assertIsDisplayed().performClick()
     onNodeWithTag("nav-$name").assertIsDisplayed().performClick()
     if (name == "浏览") onNodeWithTag("browserAddress").assertIsDisplayed()
-    else if (name == "实验") onNodeWithTag("searchQuery").assertIsDisplayed()
+    else if (name == "实验") onNodeWithTag("experimentSearchCard").assertIsDisplayed()
     else onNodeWithTag("pageTitle").assertIsDisplayed().assertTextEquals(name)
 }
 

@@ -132,7 +132,13 @@ class MainActivity : ComponentActivity() {
     var menuOpen by remember { mutableStateOf(false) }
     var connectionHelp by rememberSaveable { mutableStateOf(false) }
     var browserOpened by remember { mutableStateOf(vm.tab == WorkbenchPage.Browse) }
+    var searchPageOpen by rememberSaveable { mutableStateOf(false) }
+    val searchJobId = vm.search.job?.optString("id")
+    LaunchedEffect(searchJobId, vm.serverDataConnected, vm.search.cancelPending) {
+        if (vm.serverDataConnected && searchJobId != null) vm.search.observe(searchJobId)
+    }
     val experimentsVisible = vm.tab == WorkbenchPage.Experiments
+    BackHandler(enabled = experimentsVisible && searchPageOpen && !menuOpen) { searchPageOpen = false }
     val browserVisible = vm.tab == WorkbenchPage.Browse
     val pageState = rememberSaveableStateHolder()
     LaunchedEffect(browserVisible) { if (browserVisible) browserOpened = true }
@@ -184,7 +190,11 @@ class MainActivity : ComponentActivity() {
                                 WorkbenchPage.Cloud -> Dashboard(vm)
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
                                 WorkbenchPage.Chronicle -> pageState.SaveableStateProvider("chronicle") { ChroniclePage() }
-                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiment-search") { ExperimentPage(vm.search, vm.newsFeed, vm.serverDataConnected) { menuOpen = true } }
+                                WorkbenchPage.Experiments -> if (searchPageOpen) {
+                                    pageState.SaveableStateProvider("experiment-search") {
+                                        ExperimentPage(vm.search, vm.newsFeed, vm.serverDataConnected) { menuOpen = true }
+                                    }
+                                } else ExperimentsIndex(openMenu = { menuOpen = true }, openSearch = { searchPageOpen = true })
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
                                 WorkbenchPage.Browse -> Unit
                             }
@@ -195,7 +205,11 @@ class MainActivity : ComponentActivity() {
                     BackHandler { menuOpen = false }
                     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .32f))
                         .clickable(onClickLabel = "收起菜单") { menuOpen = false })
-                    Navigation(vm, onClose = { menuOpen = false })
+                    Navigation(vm, onClose = { menuOpen = false }) { destination ->
+                        searchPageOpen = false
+                        vm.tab = destination
+                        menuOpen = false
+                    }
                 }
             }
         }
@@ -253,7 +267,7 @@ class MainActivity : ComponentActivity() {
     Text(page.title, modifier.testTag("pageTitle"), style = MaterialTheme.typography.titleMedium, maxLines = 1)
 }
 
-@Composable private fun Navigation(vm: WorkbenchModel, onClose: () -> Unit) {
+@Composable private fun Navigation(vm: WorkbenchModel, onClose: () -> Unit, navigate: (WorkbenchPage) -> Unit) {
     Surface(Modifier.width(248.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp), shadowElevation = 8.dp) {
         Column(Modifier.fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -263,16 +277,16 @@ class MainActivity : ComponentActivity() {
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 WorkbenchPage.entries.filter { it != WorkbenchPage.Settings }.forEach { page ->
-                    NavigationItem(vm, page, onClose)
+                    NavigationItem(vm, page, navigate)
                 }
             }
             HorizontalDivider(color = Outline)
-            NavigationItem(vm, WorkbenchPage.Settings, onClose)
+            NavigationItem(vm, WorkbenchPage.Settings, navigate)
         }
     }
 }
 
-@Composable private fun NavigationItem(vm: WorkbenchModel, page: WorkbenchPage, onClose: () -> Unit) {
+@Composable private fun NavigationItem(vm: WorkbenchModel, page: WorkbenchPage, navigate: (WorkbenchPage) -> Unit) {
     val icon = when (page) {
         WorkbenchPage.Cloud -> Icons.Outlined.CloudQueue
         WorkbenchPage.Sessions -> Icons.Outlined.Forum
@@ -282,7 +296,7 @@ class MainActivity : ComponentActivity() {
         WorkbenchPage.Settings -> Icons.Outlined.Settings
     }
     NavigationDrawerItem(label = { Text(page.title, maxLines = 1) }, selected = vm.tab == page,
-        onClick = { vm.tab = page; onClose() }, icon = { Icon(icon, null, Modifier.size(20.dp)) },
+        onClick = { navigate(page) }, icon = { Icon(icon, null, Modifier.size(20.dp)) },
         shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("nav-${page.title}"))
 }
 

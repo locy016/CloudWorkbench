@@ -30,6 +30,8 @@ class SearchAcceptanceTest {
         }
         compose.waitUntil(60000) { vm.serverDataConnected }
         compose.openWorkbenchTab("实验")
+        compose.onNodeWithTag("searchQuery").assertDoesNotExist()
+        compose.onNodeWithTag("experimentSearchCard").performClick()
 
         fun submit(question: String, action: String) {
             if (compose.onAllNodesWithContentDescription("关闭结果").fetchSemanticsNodes().isNotEmpty()) {

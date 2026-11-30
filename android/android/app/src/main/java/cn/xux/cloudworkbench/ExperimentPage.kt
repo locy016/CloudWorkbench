@@ -21,7 +21,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,7 +76,6 @@ import org.json.JSONObject
     val focus = LocalFocusManager.current
     val backdrop = rememberSearchBackdrop()
     val reportBackdrop = rememberSearchBackdrop()
-    LaunchedEffect(id, online, search.cancelPending) { if (online && id != null) search.observe(id) }
     LaunchedEffect(online) { if (online) search.watchTopics() }
     fun submit(follow: Boolean, question: String = query) {
         focus.clearFocus()
@@ -98,13 +96,7 @@ import org.json.JSONObject
         val inset = if (maxWidth < 420.dp) 12.dp else 24.dp
         val compact = maxHeight < 430.dp
         val showSearchIcon = maxWidth > 420.dp
-        IconButton(openMenu, modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 7.dp)
-            .size(48.dp).testTag("menuToggle").drawBehind {
-                drawCircle(Brush.radialGradient(listOf(Color(0x6654B9FF), Color(0x293390E9), Color.Transparent),
-                    center = center, radius = size.minDimension / 2))
-            }) {
-            Icon(Icons.Outlined.Menu, "打开菜单", Modifier.size(24.dp), tint = Color(0xE2C9ECFF))
-        }
+        ExperimentMenuButton(openMenu, Modifier.align(Alignment.TopStart))
         Column(Modifier.align(Alignment.Center).widthIn(max = 860.dp).fillMaxWidth().padding(horizontal = inset),
             horizontalAlignment = Alignment.CenterHorizontally) {
             FrostedPane(backdrop, Modifier.fillMaxWidth().graphicsLayer {
