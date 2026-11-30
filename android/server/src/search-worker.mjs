@@ -209,6 +209,8 @@ export async function runSearch(input, signal, progress, produce = generate, fet
         if (!Array.isArray(row?.cells)) continue;
         for (const cell of row.cells) {
           if (!Array.isArray(cell?.refs)) continue;
+          if (result.kind === 'answer' && row.label === '' && row.cells.length === 1)
+            row.label = cell.refs.map(ref => supplied.get(ref)?.heading).find(Boolean) || '回答';
           for (const ref of cell.refs) {
             const finding = supplied.get(ref);
             if (!finding) continue;

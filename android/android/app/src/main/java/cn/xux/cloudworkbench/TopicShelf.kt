@@ -120,7 +120,7 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
                         }
                     }
                 }
-                if (topics.size > 1) Canvas(Modifier.padding(top = if (compact) 0.dp else 2.dp)
+                if (topics.size > 1) Canvas(Modifier.align(Alignment.CenterHorizontally).padding(top = if (compact) 0.dp else 2.dp)
                     .width(56.dp).height(3.dp)) {
                     // Measure the last visible viewport rather than the last story on wide screens.
                     val info = pager.layoutInfo

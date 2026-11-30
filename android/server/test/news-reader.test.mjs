@@ -121,3 +121,17 @@ test('citation images preserve inline position, captions, redirected base and la
   const legacy = await readCitation(url, { load });
   assert.ok(legacy.blocks.every(b => b.kind !== 'image'));
 });
+
+test('large source photographs return a bounded tablet rendition and small images retain their original bytes', async () => {
+  const { default: sharp } = await import('sharp');
+  const { readerImage } = await import('../src/news-reader.mjs');
+  const small = await sharp({ create: { width: 20, height: 12, channels: 3, background: 'blue' } }).png().toBuffer();
+  assert.equal(await readerImage(small), small);
+  const large = await sharp({ create: { width: 2500, height: 1000, channels: 3, background: 'blue' } })
+    .png({ compressionLevel: 0 }).toBuffer();
+  assert.ok(large.length > 1024 * 1024);
+  const resized = await readerImage(large);
+  const info = await sharp(resized).metadata();
+  assert.deepEqual([info.format, info.width, info.height], ['webp', 1800, 720]);
+  assert.ok(resized.length < large.length);
+});

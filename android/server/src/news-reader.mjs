@@ -29,8 +29,16 @@ function articleUrl(value, hosts, base) {
   return null;
 }
 
+export async function readerImage(bytes) {
+  if (bytes.length <= 1024 * 1024) return bytes;
+  const { default: sharp } = await import('sharp');
+  return sharp(bytes, { limitInputPixels: 80_000_000 }).autoOrient()
+    .resize({ width: 1800, height: 2400, fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 82, effort: 2 }).toBuffer();
+}
+
 export async function readPage(url, { hosts, lookup, json = false, image = false, location = false, redirectUrl }) {
-  const signal = AbortSignal.timeout(8_000);
+  const signal = AbortSignal.timeout(image ? 30_000 : 8_000);
   const types = image ? ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'] : json ? ['application/json'] : ['text/html', 'application/xhtml+xml'];
   for (let redirects = 0; redirects <= 2; redirects++) {
     const response = await new Promise((resolve, reject) => {
@@ -54,12 +62,12 @@ export async function readPage(url, { hosts, lookup, json = false, image = false
     let size = 0;
     for await (const chunk of response) {
       size += chunk.length;
-      if (image && size > 4 * 1024 * 1024) throw unavailable('配图超过 4 MiB。');
+      if (image && size > 24 * 1024 * 1024) throw unavailable('配图超过 24 MiB。');
       if (!image && size > maxPageBytes) throw unavailable('网页超过单次读取的 2 MiB 上限。');
       chunks.push(chunk);
     }
     const bytes = Buffer.concat(chunks);
-    if (image) return bytes;
+    if (image) return readerImage(bytes);
     const charset = !json && !/;\s*charset\s*=/i.test(type)
       ? /<meta\b[^>]*\bcharset\s*=\s*["']?([\w.-]+)/i.exec(bytes.subarray(0, 8_192).toString('latin1'))?.[1]
       : null;
