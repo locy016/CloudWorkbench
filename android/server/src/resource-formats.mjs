@@ -71,13 +71,13 @@ export function parseFeed(xml, format, endpoint) {
       return;
     }
     if (entry && level === depth + 1) {
-      const name = tag.local;
+      const name = tag.local.toLowerCase() === 'source' && !atom ? 'publisher' : tag.local;
       if (atom && name === 'link') {
         const href = tag.attributes.href?.value;
         const rel = tag.attributes.rel?.value ?? 'alternate';
         if (href && (rel === 'alternate' || (rel === 'self' && !entry.link))) entry.link = linkUrl(href, base);
       }
-      if (['title', 'description', 'summary', 'pubDate', 'date', 'published', 'updated', 'sent', 'link'].includes(name)) {
+      if (['title', 'description', 'summary', 'pubDate', 'date', 'published', 'updated', 'sent', 'link', 'publisher'].includes(name)) {
         capture = { target: entry, name, level, text: '' };
       }
     }
@@ -99,6 +99,7 @@ export function parseFeed(xml, format, endpoint) {
       const explicitTime = [entry.published, entry.pubDate, entry.date, entry.sent].map(value => sourceTime(value)).find(Boolean);
       const updatedTime = sourceTime(entry.updated);
       rows.push({
+        ...(entry.publisher ? { publisher: cleanText(entry.publisher) } : {}),
         title: cleanText(entry.title),
         summary: cleanText(entry.description || entry.summary),
         published: explicitTime ?? updatedTime,

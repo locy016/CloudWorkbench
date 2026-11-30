@@ -50,6 +50,14 @@ SSH 资讯接口支持组合传入 `category`、`q`、`source`、`from` 和 `to`
 
 英文资讯条目从目录的 `language: "en"` 获取语言标记。翻译接口仅接受 SSH 授权请求。自动翻译请求可包含最多三条标题和摘要，旧版单条翻译仍走原接口。两种请求共用服务器缓存，命中缓存的条目无需再次推理。每次只运行一个翻译进程。部署时用 Python 3.12 虚拟环境安装 `ctranslate2==4.6.0` 和 `sentencepiece==0.2.1`。`NEWS_TRANSLATION_DIR` 指向该虚拟环境，默认路径为 `/home/xux/.local/lib/cloud-workbench-translation`。从 Argos 官方分发目录获取 `en_zh 1.9`、`en_ja 1.1`、`en_ko 1.1`、`en_fr 1.9`、`en_de 1.3` 和 `en_es 1.0`，核对包内 `metadata.json` 的语言和版本。将每个包的 `sentencepiece.model` 和 `model/` 放入虚拟环境的 `models/<目标语言>/`。[Argos 官方模型目录](https://data.argosopentech.com/argospm/v1/)
 
+## 实验搜索
+
+已配对设备通过 SSH 请求 `GET /v1/server-data/experiments/search?q=事件关键词`。网关并行查询媒体订阅、Google 新闻和 Bing 新闻。百度和 Brave 适配器分别从服务环境读取 `WORKBENCH_BAIDU_SEARCH_KEY` 和 `WORKBENCH_BRAVE_SEARCH_KEY`，配置后才向对应服务发送搜索词。密钥只在网关端使用。[百度搜索接口](https://cloud.baidu.com/doc/qianfan-api/s/wmwbk70bv) · [Brave 新闻接口](https://api-dashboard.search.brave.com/api-reference/news/news_search/get)
+
+响应为 NDJSON，每行是完整的 v1 页面快照。`revision` 随已完成的检索入口数增加，`complete` 标识末帧。相同关键词在两分钟内复用检索，重新连接可取得当前快照。网关用标题、摘要、共同事件词及报道日期筛选同一事件的候选，用原文地址、媒体和标题合并重复收录。媒体订阅提供的原文优先。
+
+`articles` 中的稳定标识绑定发布者、原始标题、摘录、时间类型、阅读地址和发现渠道。`views` 决定页面呈现的视图与顺序。时间线和来源对照使用 `groups[].items` 引用报道，摘录使用 `evidence[].ref` 和 `field` 引用原始字段。客户端通过已知原生组件渲染。无匹配、单一来源、请求失败及未配置的引擎分别呈现。
+
 ## 实时汇率
 
 `GET /v1/server-data/exchange-rates` 需要移动端 SSH 授权。网关读取固定的 Coinbase USD 报价源，返回支持的法币及服务器取得时间。正常请求复用 30 秒内的结果，`?refresh=1` 可请求提前更新，同一进程每 5 秒最多尝试一次。上游失败时标记已取得的缓存，首次取数失败时返回 503。[Coinbase 汇率接口](https://docs.cdp.coinbase.com/coinbase-app/track-apis/exchange-rates)

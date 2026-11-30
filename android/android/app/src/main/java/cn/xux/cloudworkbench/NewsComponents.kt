@@ -58,7 +58,7 @@ internal fun CopyNewsLink(link: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun OpenNewsOriginalLink(link: String, modifier: Modifier = Modifier) {
+internal fun OpenNewsOriginalLink(link: String, modifier: Modifier = Modifier, label: String = "打开原网页") {
     val uri = Uri.parse(link)
     if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrEmpty()) return
     val context = LocalContext.current
@@ -69,7 +69,7 @@ internal fun OpenNewsOriginalLink(link: String, modifier: Modifier = Modifier) {
             Toast.makeText(context, "设备上未找到能打开原网页的应用", Toast.LENGTH_SHORT).show()
         }
     }, modifier = modifier.testTag("openOriginalNewsPage"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-        Text("打开原网页", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

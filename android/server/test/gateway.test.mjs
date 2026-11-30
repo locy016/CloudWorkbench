@@ -238,6 +238,24 @@ test('retired server data endpoints return 404 for authorized SSH sessions', asy
   }
 });
 
+test('experimental search streams versioned pages through the SSH transport only', async t => {
+  const auth = { Authorization: 'SSH test' };
+  const { g, call } = await fixture(t, {
+    sshMobile: req => req.headers.authorization === auth.Authorization ? 'device' : null,
+    newsSources: { async *search(params) {
+      assert.equal(params.get('q'), 'test');
+      yield { version: 1, revision: 0, complete: false };
+      yield { version: 1, revision: 1, complete: true };
+    } }
+  });
+  const route = '/v1/server-data/experiments/search?q=test';
+  assert.equal((await call(route)).status, 401);
+  assert.equal((await call(route, undefined, { ...auth, 'x-workbench-ingress': 'web' })).status, 404);
+  const res = await fetch('http://127.0.0.1:' + g.http.address().port + route, { headers: auth });
+  assert.match(res.headers.get('content-type'), /ndjson/);
+  assert.deepEqual((await res.text()).trim().split('\n').map(line => JSON.parse(line).complete), [false, true]);
+});
+
 test('aggregated news is restricted to the authenticated SSH transport', async t => {
   const auth = { Authorization: 'SSH test' };
   const { call } = await fixture(t, {

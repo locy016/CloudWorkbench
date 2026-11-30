@@ -232,6 +232,7 @@ internal interface WorkbenchConnection {
     }
     suspend fun request(path: String, body: JSONObject? = null, delete: Boolean = false): JSONObject
     suspend fun sync(path: String): JSONObject = request(path)
+    fun searchPages(query: String): Flow<JSONObject> = flow { throw IOException("当前连接不支持事件搜索") }
     suspend fun downloadUpdate(release: AppRelease, file: File, progress: (Long) -> Unit) {
         throw IOException("当前连接无法下载更新")
     }
@@ -460,6 +461,33 @@ internal class Connection(
                 it.timeout().timeout(readCallTimeoutSeconds, TimeUnit.SECONDS)
             }
         }
+    }
+
+    override fun searchPages(query: String): Flow<JSONObject> = flow {
+        val path = Uri.Builder().path("/v1/server-data/experiments/search").appendQueryParameter("q", query).build()
+        val call = readClient.newCall(endpoint(path.toString()))
+        call.timeout().timeout(28, TimeUnit.SECONDS)
+        // Each frame is a complete revision, so a slow renderer can skip superseded revisions.
+        val pages = Channel<JSONObject>(Channel.CONFLATED)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { pages.close(e) }
+            override fun onResponse(call: Call, response: Response) {
+                runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw GatewayException(it.code, "搜索失败（HTTP ${it.code}）")
+                        val source = it.body?.source() ?: throw IOException("缺少搜索页面")
+                        while (!call.isCanceled()) {
+                            val page = JSONObject(source.readUtf8LineStrict(512 * 1024))
+                            pages.trySend(page)
+                            if (page.getBoolean("complete")) break
+                        }
+                    }
+                }.onFailure { pages.close(it) }
+                pages.close()
+            }
+        })
+        try { for (page in pages) emit(page) }
+        finally { call.cancel(); pages.cancel() }
     }
 
     override suspend fun request(path: String, body: JSONObject?, delete: Boolean): JSONObject =

@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
                         if (!browserVisible) Box(Modifier.widthIn(max = 1120.dp).fillMaxWidth().fillMaxHeight()) {
                             when (vm.tab) {
                                 WorkbenchPage.Cloud -> Dashboard(vm)
+                                WorkbenchPage.Experiments -> pageState.SaveableStateProvider("experiments") { EventSearchPage(vm) }
                                 WorkbenchPage.Sessions -> ProjectPage(vm)
                                 WorkbenchPage.Chronicle -> pageState.SaveableStateProvider("chronicle") { ChroniclePage() }
                                 WorkbenchPage.Settings -> Settings(vm, connectionHelp) { connectionHelp = it }
@@ -273,6 +274,7 @@ class MainActivity : ComponentActivity() {
 @Composable private fun NavigationItem(vm: WorkbenchModel, page: WorkbenchPage, onClose: () -> Unit) {
     val icon = when (page) {
         WorkbenchPage.Cloud -> Icons.Outlined.CloudQueue
+        WorkbenchPage.Experiments -> Icons.Outlined.Science
         WorkbenchPage.Sessions -> Icons.Outlined.Forum
         WorkbenchPage.Browse -> Icons.Outlined.Language
         WorkbenchPage.Chronicle -> Icons.Outlined.AutoStories
