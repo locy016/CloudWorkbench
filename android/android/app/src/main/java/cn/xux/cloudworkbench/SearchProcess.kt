@@ -58,9 +58,12 @@ internal fun SearchProcess(job: JSONObject, online: Boolean, cancelling: Boolean
         }
     }
     if (findings.isEmpty()) progress?.optJSONObject("hotTopic")?.let { lead ->
-        Text("选题原文 · " + lead.optString("date"), color = Muted, style = MaterialTheme.typography.labelMedium)
+        val label = if (lead.optString("kind") == "feed") "选题来源" else "选题原文"
+        Text(label + " · " + lead.optString("date"), color = Muted, style = MaterialTheme.typography.labelMedium)
         Text(lead.getString("title"), color = Accent, style = MaterialTheme.typography.titleMedium)
-        Text(lead.getString("quote"), color = Ink, style = MaterialTheme.typography.bodyMedium)
+        lead.optString("quote").takeIf { it.isNotBlank() }?.let {
+            Text(it, color = Ink, style = MaterialTheme.typography.bodyMedium)
+        }
     }
     val queries = progress?.optJSONArray("queries")
     if (queries != null && queries.length() > 0) {

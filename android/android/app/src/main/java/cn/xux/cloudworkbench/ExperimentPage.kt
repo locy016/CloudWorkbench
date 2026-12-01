@@ -316,18 +316,29 @@ import org.json.JSONObject
     ReadingWindow(raw, "引用来源", "关闭来源", readerOpen, close, frost = backdrop, capture = readerBackdrop.takeIf { readerOpen }) { value ->
         val item = remember(value) { JSONObject(value) }
         DeskHeading(item.getString("title"))
-        val matched = item.optString("status") == "matched"
+        val status = item.optString("status")
+        val matched = status == "matched"
+        val fromFeed = status == "feed"
         val passage = item.optJSONObject("passage")
-        Text(if (matched) "网页原文" else "待核对的摘录", color = Accent, fontWeight = FontWeight.Bold)
-        if (!matched) {
-            val fallback = if (item.optString("status") == "unmatched")
+        Text(when (status) {
+            "matched" -> "网页原文"
+            "feed" -> "订阅摘要"
+            else -> "待核对的摘录"
+        }, color = Accent, fontWeight = FontWeight.Bold)
+        if (!matched && !fromFeed) {
+            val fallback = if (status == "unmatched")
                 "当时的核验未能在正文中定位这段摘录。" else "当时未取得可核验的网页正文，未记录具体原因。"
             Text(item.optString("reason", fallback), color = Muted)
         }
         Text(buildAnnotatedString {
             if (matched) append(passage?.optString("before").orEmpty())
             withStyle(if (matched) SpanStyle(background = Color(0x6652C6FF), fontWeight = FontWeight.SemiBold) else SpanStyle()) {
-                append(if (matched) passage?.optString("hit") ?: item.getString("quote") else item.getString("quote"))
+                val quote = item.getString("quote")
+                append(when {
+                    matched -> passage?.optString("hit") ?: quote
+                    fromFeed -> quote.ifBlank { "来源未提供摘要。" }
+                    else -> quote
+                })
             }
             if (matched) append(passage?.optString("after").orEmpty())
         }, fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 28.sp, color = Ink)

@@ -43,13 +43,13 @@ private val secondary = Color(0xFFBED1E8)
 internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, status: String?, generated: Long, online: Boolean,
     compact: Boolean, modifier: Modifier, onOpen: (JSONObject) -> Unit) {
     val time = remember(generated) {
-        if (generated > 0L) SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(generated)) else ""
+        if (generated > 0L) SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(generated)) else ""
     }
     val update = when {
         !online -> "离线"
-        status == "refreshing" -> "更新中"
-        status == "unavailable" -> "更新暂不可用"
+        status == "unavailable" -> if (time.isNotEmpty()) "$time 缓存" else "更新暂不可用"
         time.isNotEmpty() -> "$time 更新"
+        status == "refreshing" -> "更新中"
         else -> ""
     }
     val urls = topics.map { it.getString("url") }
@@ -76,8 +76,12 @@ internal fun TopicShelf(backdrop: SearchBackdrop, topics: List<JSONObject>, stat
             Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
             HorizontalDivider(color = Color(0x5578B7DF), thickness = 0.7.dp)
             if (topics.isEmpty()) {
-                Text(if (!online) "连接后可获取话题" else if (status == "unavailable") "暂未取得可核验的话题"
-                    else "正在整理近期新闻…", Modifier.padding(vertical = 12.dp), color = secondary)
+                Text(when {
+                    !online -> "连接后可获取话题"
+                    status == "unavailable" -> "暂未取得近期新闻"
+                    status == "ready" -> "近期暂无热点"
+                    else -> "正在获取近期新闻…"
+                }, Modifier.padding(vertical = 12.dp), color = secondary)
                 return@Column
             }
             key(urls) {

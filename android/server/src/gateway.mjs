@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { TopicDesk } from './search-topics.mjs';
+import { feedTopics, TopicDesk } from './search-topics.mjs';
 import { SearchJobs } from './search-jobs.mjs';
 import { Metrics } from './metrics.mjs';
 import { pageLimit } from './cursors.mjs';
@@ -51,7 +51,7 @@ export class Gateway {
     this.builds = builds;
     this.releaseApproval = releaseApproval;
     this.search = new SearchJobs(store, undefined, q => this.topicDesk.lead(q));
-    this.topicDesk = new TopicDesk(store);
+    this.topicDesk = new TopicDesk(store, now => feedTopics(newsSources, now));
     this.newsSources = newsSources;
     this.translateNews = translateNews;
     if (events) store.onChange = (id, overview) => events.notify(id, overview);

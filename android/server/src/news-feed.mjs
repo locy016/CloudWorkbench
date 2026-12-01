@@ -26,7 +26,7 @@ function readQuery(parameters, sources) {
   return { sourceId, category, from, to, keyword: query.trim() };
 }
 
-function addressKey(link) {
+export function addressKey(link) {
   if (!link) return null;
   const address = new URL(link);
   for (const name of [...address.searchParams.keys()]) {

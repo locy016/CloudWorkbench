@@ -158,12 +158,14 @@ export function newsSourceCatalog({ configFile, getResource = getFeed, getArticl
     } catch { throw Object.assign(new Error('资讯来源配置暂不可用，请联系管理员检查配置'), { status: 503 }); }
   }
   return {
-    async news(parameters) {
+    async news(parameters, { includeReaderIds = true } = {}) {
       const catalog = await sources();
       const result = await aggregateNews([...catalog.values()], parameters, response);
-      result.articles = result.articles.map(article => ({
-        ...article, readerId: reader.remember(article, catalog.get(article.sourceId))
-      }));
+      if (includeReaderIds) {
+        result.articles = result.articles.map(article => ({
+          ...article, readerId: reader.remember(article, catalog.get(article.sourceId))
+        }));
+      }
       return result;
     },
     async article(id) {
