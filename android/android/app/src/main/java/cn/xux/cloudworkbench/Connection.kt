@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dispatcher
@@ -50,7 +51,6 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resumeWithException
 
 const val DEFAULT_HOST = "43.110.34.152"
-internal const val WORKBENCH_DOMAIN = "workbench.qiwuli.com"
 // Public host key obtained over the previously verified SSH administration channel.
 const val VERIFIED_KEY = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBD62q1WVKyml7xI+oswLh3TrCBupjYjnVeJokSIRq8vDpipWWHv40PSiblIfOZM3p5bKwTrn35D3YxrkUQPqKeE="
 
@@ -211,12 +211,14 @@ internal suspend fun workbenchJsonCall(http: OkHttpClient, request: Request): JS
 internal data class ChangeNotice(val overview: Boolean = false, val threads: Set<String> = emptySet(), val catchUp: Boolean = false)
 
 internal enum class ConnectionStage(val label: String) {
-    Network("等待设备网络"), Ssh("连接 SSH"), Session("验证网关会话"), Projects("读取项目列表"), Sync("同步工作台数据")
+    Network("等待设备网络"), Ssh("连接 SSH"), Session("验证网关会话"), Projects("读取工作区"),
+    Events("订阅工作台事件"), Sync("同步会话和审批")
 }
 
 internal interface WorkbenchConnection {
     val connected: Boolean
     val transfers: ConnectionTransfers? get() = null
+    fun takeInitialDirectory(): JSONObject? = null
     fun disconnect()
     suspend fun connect(c: Credentials)
     suspend fun connect(c: Credentials, stage: (ConnectionStage) -> Unit) {
@@ -271,6 +273,8 @@ internal class Connection(
             .build()
 
     @Volatile private var gateway: MobileGatewaySession? = null
+    private var initialDirectory: JSONObject? = null
+    override fun takeInitialDirectory() = initialDirectory.also { initialDirectory = null }
     private data class UpdateChannel(val session: MobileGatewaySession, val client: OkHttpClient)
     private val extraUpdateChannels = mutableSetOf<UpdateChannel>()
     private var client = newClient()
@@ -287,6 +291,7 @@ internal class Connection(
         .build()
     override val connected get() = gateway?.connected == true
     @Synchronized override fun disconnect() {
+        initialDirectory = null
         val oldGateway = gateway
         val oldUpdateChannels = extraUpdateChannels.toList()
         extraUpdateChannels.clear()
@@ -368,7 +373,7 @@ internal class Connection(
             stage(ConnectionStage.Session)
             withContext(Dispatchers.IO) { opened.bearer() }
             stage(ConnectionStage.Projects)
-            workbenchJsonCall(client, endpoint("/v1/projects"))
+            initialDirectory = workbenchJsonCall(client, endpoint("/v1/projects")).also { it.getJSONArray("projects") }
         } catch (error: Throwable) {
             disconnect()
             throw error
@@ -410,6 +415,11 @@ internal class Connection(
             }
         })
         try {
+            // The gateway writes ready immediately. The 65s heartbeat timeout applies only afterwards.
+            val first = withTimeoutOrNull(12_000L) { incoming.receive() }
+                ?: throw java.net.SocketTimeoutException("等待事件订阅超时")
+            if (!first.catchUp) throw IOException("工作台事件尚未就绪")
+            emit(first)
             for (notice in incoming) emit(notice)
             throw IOException("事件连接已断开")
         } finally {

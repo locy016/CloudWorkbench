@@ -324,7 +324,7 @@ private class UpdateRangeServer(
         // Cancellation may close a newly accepted socket before sending any headers.
         val requestLine = reader.readLine() ?: return
         if (requestLine.startsWith("GET /v1/projects ")) {
-            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".toByteArray())
+            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"projects\":[]}".toByteArray())
             return
         }
         check(requestLine.startsWith("GET /apk ") || requestLine.startsWith("GET /v1/app-update/$sha256/apk "))

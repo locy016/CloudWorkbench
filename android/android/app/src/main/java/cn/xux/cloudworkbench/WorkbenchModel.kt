@@ -47,6 +47,20 @@ internal enum class SshConnectionBlock(val message: String) {
     HOST_IDENTITY("服务器身份校验失败，请联系管理员核对 SSH 主机密钥")
 }
 
+internal enum class ConnectionKind(val title: String) {
+    First("首次连接"), Startup("启动连接"), Reconnect("重新连接"), Resume("恢复同步")
+}
+
+internal data class ConnectionProgress(
+    val kind: ConnectionKind, val attempt: Int, val stage: ConnectionStage,
+    val since: Long = SystemClock.elapsedRealtime(), val retryAt: Long? = null,
+    val started: Long = since
+)
+
+internal data class ConnectionResult(
+    val kind: ConnectionKind, val attempts: Int, val elapsedMs: Long, val completedAt: Long, val previousFailure: String?
+)
+
 enum class WorkbenchPage(val title: String) {
     Cloud("云端"),
     Sessions("会话"),
@@ -64,8 +78,37 @@ class WorkbenchModel internal constructor(
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, { Connection() })
 
+    init {
+        if (!prefs.getBoolean("retired-workspaces-v3", false)) {
+            val retired = setOf("qiwuli-site", "server-ops", "digital-business")
+            val edit = prefs.edit()
+            retired.forEach { edit.remove("draft-model:$it") }
+            if (prefs.getString("project", null) in retired) {
+                edit.remove("project").remove("thread-cloud").remove("thread")
+            }
+            if (prefs.getString("preferred-workspace", null) in retired) {
+                edit.remove("preferred-workspace")
+            }
+            for ((key, value) in prefs.all) {
+                if (!key.startsWith("draft:") || value !is String) continue
+                val record = runCatching { JSONObject(value) }.getOrNull()
+                if (key.removePrefix("draft:new:") in retired || record?.optString("projectId") in retired ||
+                    record?.optJSONObject("attempt")?.optString("projectId") in retired) {
+                    edit.remove(key)
+                    val id = key.removePrefix("draft:")
+                    for (selection in listOf("thread-cloud", "thread", "last-received-thread")) {
+                        if (prefs.getString(selection, null) == id) edit.remove(selection)
+                    }
+                }
+            }
+            edit.remove("retired-site-workspace-v2").putBoolean("retired-workspaces-v3", true).apply()
+        }
+    }
     private val vault = Vault(app)
     private val persistBinding = initialCredentials == null
+    internal val metricHistory = MetricHistory(
+        if (persistBinding) File(app.noBackupFilesDir, "metrics-v1.sqlite") else null, viewModelScope
+    )
     private var connection = newConnection()
     internal val appUpdates = AppUpdates(app, viewModelScope) { connection }
     internal var transfers by mutableStateOf<ConnectionTransfers?>(null); private set
@@ -82,18 +125,45 @@ class WorkbenchModel internal constructor(
     var connected by mutableStateOf(false); private set
     var connecting by mutableStateOf(false); private set
     var reconnecting by mutableStateOf(false); private set
-    internal var connectionStage by mutableStateOf(ConnectionStage.Ssh); private set
+    private var reachedOnline = false
+    internal var progress by mutableStateOf<ConnectionProgress?>(null); private set
+    internal var lastConnection by mutableStateOf<ConnectionResult?>(null); private set
+    private fun beginAttempt(stage: ConnectionStage, newKey: Boolean = false) {
+        val previous = progress
+        val kind = when {
+            newKey -> ConnectionKind.First
+            previous != null && !(previous.kind == ConnectionKind.Resume && stage == ConnectionStage.Ssh) -> previous.kind
+            reachedOnline -> if (connected) ConnectionKind.Resume else ConnectionKind.Reconnect
+            prefs.getBoolean("workbench-synced", prefs.contains(OVERVIEW_CACHE)) -> ConnectionKind.Startup
+            else -> ConnectionKind.First
+        }
+        val number = (previous?.attempt ?: 0) + if (stage == ConnectionStage.Network) 0 else 1
+        val now = SystemClock.elapsedRealtime()
+        progress = ConnectionProgress(kind, number, stage, since = now, started = previous?.started ?: now)
+    }
+
+    private fun advance(stage: ConnectionStage) {
+        val current = progress ?: return
+        if (current.stage != stage) progress = current.copy(stage = stage, since = SystemClock.elapsedRealtime())
+    }
     internal var connectionFailure by mutableStateOf<String?>(null); private set
     internal var connectionFailureAt by mutableStateOf(0L); private set
     internal var projectsReadAt by mutableStateOf(0L); private set
+    internal var directoryRefreshFailed by mutableStateOf(false); private set
     private var retryWakeup by mutableStateOf<CompletableDeferred<Unit>?>(null)
     internal val waitingToRetry get() = retryWakeup?.isActive == true
     internal fun retryNow() { retryWakeup?.complete(Unit) }
     private suspend fun waitToRetry(millis: Long) {
         val wakeup = CompletableDeferred<Unit>()
         retryWakeup = wakeup
+        progress = progress?.copy(retryAt = SystemClock.elapsedRealtime() + millis)
         try { withTimeoutOrNull(millis) { wakeup.await() } }
-        finally { if (retryWakeup === wakeup) retryWakeup = null }
+        finally {
+            if (retryWakeup === wakeup) {
+                retryWakeup = null
+                progress = progress?.copy(retryAt = null)
+            }
+        }
     }
     var busy by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
@@ -103,9 +173,21 @@ class WorkbenchModel internal constructor(
     internal var overviewUnavailable by mutableStateOf(false); private set
     internal var overviewRefreshing by mutableStateOf(false); private set
     private var overviewFresh by mutableStateOf(false)
+    private var overviewExpiry: Job? = null
+    private var overviewGeneration = 0L
     private var manualOverview: Job? = null
-    internal val overviewLive get() = connected && !connecting && !reconnecting && overviewFresh && !overviewUnavailable
-    internal val canRefreshOverview get() = connected && !connecting && !reconnecting && !overviewRefreshing
+    internal val overviewLive get() = serverDataConnected && overviewFresh && !overviewUnavailable &&
+        (serverOverview?.remainingMs(System.currentTimeMillis()) ?: 0L) > 0
+    internal val canRefreshOverview get() = serverDataConnected && !overviewRefreshing
+
+    private fun invalidateOverview() {
+        overviewGeneration++
+        manualOverview?.cancel()
+        overviewExpiry?.cancel()
+        overviewFresh = false
+        overviewUnavailable = false
+        lastOverviewCheck = null
+    }
     var threads by mutableStateOf<List<JSONObject>>(emptyList()); private set
     var historyThreads by mutableStateOf<List<JSONObject>>(emptyList()); private set
     private var historyThreadsBefore by mutableStateOf<String?>(null)
@@ -155,7 +237,7 @@ class WorkbenchModel internal constructor(
     var browserUrl by mutableStateOf("")
     var browserSaved: android.os.Bundle? = null
     internal val browserBookmarks = BrowserBookmarks(prefs)
-    internal val serverDataConnected get() = connected && !connecting && !reconnecting
+    internal val serverDataConnected get() = connected && hostOnline && !connecting && !reconnecting
     internal val search = ExperimentSearch(prefs) { connection.takeIf { serverDataConnected } }
     internal val newsFeed = NewsFeed(prefs) { connection.takeIf { serverDataConnected } }
     internal val liveExchangeRates = LiveExchangeRates(prefs) { connection.takeIf { serverDataConnected } }
@@ -383,6 +465,8 @@ class WorkbenchModel internal constructor(
             backgroundPause = viewModelScope.launch {
                 delay(BACKGROUND_SYNC_GRACE_MS)
                 stopMonitoring()
+                hostOnline = false
+                invalidateOverview()
             }
         } else {
             backgroundPause?.cancel()
@@ -404,12 +488,12 @@ class WorkbenchModel internal constructor(
         routeChanged = routeChanged || observedNetwork || handle == null
         observedNetwork = true
         defaultNetwork = handle
-        if (routeChanged && foreground && reconnectAutomatically && connectionBlock == null && configured) {
+        if (routeChanged && reconnectAutomatically && connectionBlock == null && configured) {
             hostOnline = false
-            overviewFresh = false
+            invalidateOverview()
             if (!busy && !connecting) {
                 stopMonitoring()
-                monitorConnection()
+                if (foreground) monitorConnection()
             }
         }
     }
@@ -428,6 +512,8 @@ class WorkbenchModel internal constructor(
         stopMonitoring()
         viewModelScope.launch {
             connecting = true
+            beginAttempt(ConnectionStage.Ssh, updated != credentials)
+            invalidateOverview()
             error = null
             var resumeMonitoring = true
             try {
@@ -441,8 +527,8 @@ class WorkbenchModel internal constructor(
                 resumeMonitoring = false
                 throw e
             } catch (e: Exception) {
-                error = friendly(e)
                 recordConnectionFailure(e)
+                progress = null
                 val block = sshConnectionBlock(e)
                 if (!hostOnline && updated == credentials && block != null) {
                     resetTransport()
@@ -460,7 +546,7 @@ class WorkbenchModel internal constructor(
         val candidate = newConnection()
         var installed = false
         try {
-            candidate.connect(updated) { connectionStage = it }
+            candidate.connect(updated, ::advance)
             if (persistBinding) withContext(Dispatchers.IO) { vault.saveVerified(updated) }
             connection.disconnect()
             connection = candidate
@@ -469,10 +555,9 @@ class WorkbenchModel internal constructor(
             credentials = updated
             connected = true
             projectsReadAt = 0L
-            connectionStage = ConnectionStage.Sync
+            advance(ConnectionStage.Events)
             hostOnline = false
-            overviewFresh = false
-            lastOverviewCheck = null
+            invalidateOverview()
             lastProjects = 0L
         } finally {
             if (!installed) candidate.disconnect()
@@ -493,14 +578,14 @@ class WorkbenchModel internal constructor(
         connectionMonitor?.cancel()
         connectionMonitor = null
         reconnecting = false
+        progress = null
     }
 
     private fun resetTransport() {
-        manualOverview?.cancel()
+        invalidateOverview()
         connection.disconnect()
         connected = false
         hostOnline = false
-        overviewFresh = false
     }
 
     private fun sshConnectionBlock(e: Exception): SshConnectionBlock? {
@@ -516,18 +601,20 @@ class WorkbenchModel internal constructor(
     private fun friendly(e: Exception): String {
         return sshConnectionBlock(e)?.message ?: (e.message ?: "连接失败").take(240)
     }
-    private fun recordConnectionFailure(e: Exception) {
+    private fun recordConnectionFailure(e: Exception, stage: ConnectionStage = progress?.stage ?: ConnectionStage.Events) {
         val causes = generateSequence<Throwable>(e) { it.cause }.take(8).toList()
         val detail = sshConnectionBlock(e)?.message ?: when {
             causes.any { it.message.orEmpty().contains("ECONNREFUSED", true) ||
                 it.message.orEmpty().contains("connection refused", true) } -> "连接被拒绝"
             causes.any { it is java.net.SocketTimeoutException || it.message.orEmpty().contains("timeout", true) ||
-                it.message.orEmpty().contains("timed out", true) } -> "连接超时"
+                it.message.orEmpty().contains("timed out", true) || it.message.orEmpty().contains("超时") } -> "连接超时"
+            causes.any { it is java.net.NoRouteToHostException || it.message.orEmpty().contains("unreachable", true) } -> "网络不可达"
+            e is GatewayException && e.status == 401 -> "网关会话已失效"
             e is GatewayException -> "网关返回 HTTP ${e.status}"
             e is JSONException || e is GatewayPayloadException -> "网关返回的数据不完整"
             else -> "连接未完成，请检查网络和服务状态"
         }
-        connectionFailure = "${connectionStage.label} · $detail"
+        connectionFailure = "${stage.label} · $detail"
         connectionFailureAt = System.currentTimeMillis()
     }
     private fun monitorConnection() {
@@ -538,117 +625,128 @@ class WorkbenchModel internal constructor(
             if (connected) resetTransport()
         }
         if (networkUnavailable) {
-            connectionStage = ConnectionStage.Network
             reconnecting = true
+            beginAttempt(ConnectionStage.Network)
             return
         }
         connectionMonitor = viewModelScope.launch {
             var failures = 0
             var retryDelay = 1000L
+            suspend fun backoff() {
+                waitToRetry(retryDelay)
+                retryDelay = (retryDelay * 2).coerceAtMost(15_000L)
+            }
             while (foreground && reconnectAutomatically) {
+                var stage = ConnectionStage.Events
                 try {
                     if (!connected) {
                         reconnecting = true
+                        beginAttempt(ConnectionStage.Ssh)
                         establishConnection(credentials)
+                    } else if (!hostOnline && (progress == null || progress?.stage != ConnectionStage.Events || failures > 0)) {
+                        reconnecting = true
+                        beginAttempt(ConnectionStage.Events)
                     }
                     val transport = connection
                     coroutineScope {
                         val syncLock = Mutex()
-                        var syncPending = false
-                        val syncFailure = "SSH 已连接，会话数据暂不可用，正在重试"
+                        var metrics: Job? = null
                         suspend fun synchronize(notice: ChangeNotice) = syncLock.withLock {
-                            try {
-                                val request = if (syncPending) ChangeNotice(catchUp = true) else notice
-                                refresh(request)
-                                syncPending = false
-                                if (hostOnline) connectionFailure = null
-                                if (error == syncFailure) error = null
-                            } catch (e: Exception) {
-                                if (e !is JSONException && e !is GatewayPayloadException &&
-                                    (e !is GatewayException || e.status == 401)
-                                ) throw e
-                                syncPending = true
-                                recordConnectionFailure(e)
-                                hostOnline = false
-                                error = syncFailure
-                            }
-                        }
-                        val overview = launch {
-                            var lastStatus = SystemClock.elapsedRealtime()
+                            var request = notice
                             while (isActive) {
-                                delay(5_000)
-                                if (syncPending) {
-                                    synchronize(ChangeNotice(catchUp = true))
-                                } else if (tab == WorkbenchPage.Cloud && hostOnline &&
-                                    SystemClock.elapsedRealtime() - lastStatus >= 60_000
-                                ) {
-                                    lastStatus = SystemClock.elapsedRealtime()
-                                    synchronize(ChangeNotice(overview = true))
+                                stage = ConnectionStage.Sync
+                                advance(stage)
+                                try {
+                                    refresh(request)
+                                    if (!hostOnline) {
+                                        // The selected conversation changed while catch-up was in flight.
+                                        request = ChangeNotice(catchUp = true)
+                                        delay(100)
+                                        continue
+                                    }
+                                    if (!reachedOnline) {
+                                        reachedOnline = true
+                                        prefs.edit().putBoolean("workbench-synced", true).apply()
+                                    }
+                                    reconnecting = false
+                                    progress?.let {
+                                        lastConnection = ConnectionResult(it.kind, it.attempt,
+                                            SystemClock.elapsedRealtime() - it.started, System.currentTimeMillis(), connectionFailure)
+                                    }
+                                    connectionFailure = null
+                                    progress = null
+                                    failures = 0
+                                    retryDelay = 1000L
+                                    stage = ConnectionStage.Events
+                                    if (metrics == null) metrics = launch { sampleWhileOnline(transport) }
+                                    break
+                                } catch (e: Exception) {
+                                    if (e !is JSONException && e !is GatewayPayloadException &&
+                                        (e !is GatewayException || e.status == 401)
+                                    ) throw e
+                                    hostOnline = false
+                                    reconnecting = true
+                                    invalidateOverview()
+                                    if (progress == null) beginAttempt(stage)
+                                    recordConnectionFailure(e, stage)
+                                    backoff()
+                                    beginAttempt(stage)
+                                    request = ChangeNotice(catchUp = true)
                                 }
                             }
                         }
-                        val metrics = launch {
+                        val periodicSync = launch {
                             while (isActive) {
-                                val now = SystemClock.elapsedRealtime()
-                                val last = lastOverviewCheck
-                                val interval = if (overviewUnavailable) 5_000L else 30_000L
-                                if ((tab == WorkbenchPage.Cloud || serverOverview == null) && (last == null || now - last >= interval)) {
-                                    refreshOverview(transport)
-                                }
-                                delay(5_000L)
+                                delay(60_000)
+                                if (tab == WorkbenchPage.Cloud && hostOnline) synchronize(ChangeNotice(overview = true))
                             }
                         }
                         try {
-                            transport.changes().collect { notice ->
-                                synchronize(notice)
-                                reconnecting = false
-                                failures = 0
-                                retryDelay = 1000L
-                            }
+                            transport.changes().collect { synchronize(it) }
                             throw IOException("事件连接已断开")
                         } finally {
-                            overview.cancel()
-                            metrics.cancel()
+                            periodicSync.cancel()
+                            metrics?.cancel()
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    recordConnectionFailure(e)
-                    if (e is GatewayException && e.status == 401 && connected) {
-                        // The gateway may have restarted. Open and verify a new SSH session.
-                        resetTransport()
-                        reconnecting = true
-                        waitToRetry(retryDelay)
-                        retryDelay = (retryDelay * 2).coerceAtMost(15000L)
-                        continue
-                    }
+                    val failedAt = progress?.stage ?: stage
+                    recordConnectionFailure(e, failedAt)
+                    hostOnline = false
+                    invalidateOverview()
                     val block = sshConnectionBlock(e)
                     if (block != null) {
                         resetTransport()
                         connectionBlock = block
                         reconnecting = false
-                        error = friendly(e)
+                        progress = null
                         break
                     }
-                    if (connected && (e is GatewayException || e is JSONException)) {
-                        hostOnline = false
-                        reconnecting = false
-                        error = "SSH 已连接，会话数据暂不可用，正在重试"
-                        waitToRetry(retryDelay)
-                        retryDelay = (retryDelay * 2).coerceAtMost(15000L)
-                        continue
-                    }
                     failures++
-                    hostOnline = false
+                    if (connected && (!connection.connected || failures >= 2 || e is GatewayException && e.status == 401)) {
+                        resetTransport()
+                    }
                     reconnecting = true
-                    if (connected && (!connection.connected || failures >= 2)) resetTransport()
-                    waitToRetry(retryDelay)
-                    retryDelay = (retryDelay * 2).coerceAtMost(15000L)
+                    if (progress == null) beginAttempt(failedAt)
+                    backoff()
                 }
             }
         }
     }
+
+    private suspend fun sampleWhileOnline(transport: WorkbenchConnection) {
+        while (transport === connection && connected) {
+            val last = lastOverviewCheck
+            val interval = if (overviewUnavailable) 5_000L else 30_000L
+            if (serverDataConnected && (last == null || SystemClock.elapsedRealtime() - last >= interval)) {
+                refreshOverview(transport)
+            }
+            delay(5_000L)
+        }
+    }
+
     internal fun refreshOverviewNow() {
         if (!canRefreshOverview) return
         val transport = connection
@@ -656,23 +754,39 @@ class WorkbenchModel internal constructor(
     }
 
     private suspend fun refreshOverview(transport: WorkbenchConnection, force: Boolean = false) {
-        if (overviewRefreshing) return
+        if (overviewRefreshing || !serverDataConnected) return
+        val generation = overviewGeneration
+        fun current() = generation == overviewGeneration && transport === connection && serverDataConnected
         overviewRefreshing = true
         try {
-            val path = if (force) "/v1/status?refresh=1" else "/v1/status"
+            val path = if (force || !overviewFresh) "/v1/status?refresh=1" else "/v1/status"
             val overview = ServerOverview.parse(transport.sync(path))
-            if (transport === connection && connected) {
+            if (current()) {
+                val remaining = overview.remainingMs(System.currentTimeMillis())
+                val previous = serverOverview
+                check(remaining > 0)
+                if (previous != null && previous.remainingMs(System.currentTimeMillis()) > 0) {
+                    check(overview.sampledAt >= previous.sampledAt)
+                    if (!overviewFresh || force) check(overview.sampledAt != previous.sampledAt)
+                }
                 serverOverview = overview
                 overviewUnavailable = false
                 overviewFresh = true
+                overviewExpiry?.cancel()
+                overviewExpiry = viewModelScope.launch {
+                    delay(remaining)
+                    overviewFresh = false
+                }
                 lastOverviewCheck = SystemClock.elapsedRealtime()
                 prefs.edit().putString(OVERVIEW_CACHE, overview.metrics.toString()).apply()
+                metricHistory.record(overview)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            if (transport === connection && connected) {
+            if (current()) {
                 overviewUnavailable = true
+                overviewFresh = false
                 lastOverviewCheck = SystemClock.elapsedRealtime()
             }
         } finally {
@@ -680,14 +794,22 @@ class WorkbenchModel internal constructor(
         }
     }
 
-    private suspend fun refresh(notice: ChangeNotice) {
-        val selectedId = currentId
-        val now = SystemClock.elapsedRealtime()
-        if (lastProjects == 0L || now - lastProjects >= PROJECTS_INTERVAL_MS) {
-            val directory = connection.sync("/v1/projects")
-            val availableProjects = directory.getJSONArray("projects").objects()
-            if (busy || selectedId != currentId) return
+    private val projectDirectoryLock = Mutex()
+
+    private suspend fun readProjectDirectory(force: Boolean) {
+        projectDirectoryLock.withLock {
+            val selectedId = currentId
+            val now = SystemClock.elapsedRealtime()
+            if (!force && lastProjects != 0L && now - lastProjects < PROJECTS_INTERVAL_MS) return@withLock
+            val transport = connection
+            val directory = transport.takeInitialDirectory() ?: transport.sync("/v1/projects")
+            // Older gateways also return hidden deployment directories.
+            val availableProjects = directory.getJSONArray("projects").objects().filterNot {
+                it.getString("id").startsWith('.')
+            }
+            if (busy || transport !== connection || selectedId != currentId) return@withLock
             projects = availableProjects
+            directoryRefreshFailed = false
             projectsReadAt = System.currentTimeMillis()
             lastProjects = now
             defaultWorkspaceId = directory.optString("defaultProjectId").takeIf { advertised ->
@@ -699,6 +821,25 @@ class WorkbenchModel internal constructor(
             }
             workspaceInitialized = true
         }
+    }
+
+    internal suspend fun watchProjectDirectory() {
+        while (serverDataConnected) {
+            try {
+                readProjectDirectory(force = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                directoryRefreshFailed = true
+            }
+            delay(5_000L)
+        }
+    }
+
+    private suspend fun refresh(notice: ChangeNotice) {
+        val selectedId = currentId
+        readProjectDirectory(force = false)
+        if (busy || selectedId != currentId) return
         if (notice.overview || notice.catchUp) {
             val summary = connection.sync("/v1/threads")
             val recent = summary.getJSONArray("threads").objects()
@@ -807,6 +948,10 @@ class WorkbenchModel internal constructor(
             threads = threads.map { if (it.optString("id") == id) changed else it }
         }
     }
+    internal fun projectDescription(id: String): String? =
+        projects.find { it.optString("id") == id }?.optString("description")?.trim()
+            ?.takeUnless { it.isBlank() || it == "null" || it == "$id 的工作区。" }
+
     fun projectName(id: String): String =
         projects.find { it.optString("id") == id }?.optString("name")
             ?: id.takeUnless { it.isBlank() || it == "null" }
@@ -942,6 +1087,7 @@ class WorkbenchModel internal constructor(
             } catch (e: Exception) {
                 if (e is IOException || e is GatewayException && (e.status >= 500 || e.status == 401)) {
                     hostOnline = false
+                    invalidateOverview()
                 }
                 onFailure(friendly(e))
             } finally {

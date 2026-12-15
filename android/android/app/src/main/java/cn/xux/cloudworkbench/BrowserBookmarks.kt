@@ -38,7 +38,7 @@ internal class BrowserBookmarks(private val prefs: SharedPreferences) {
                         it.optLong("created"), it.optLong("opened"))
                 }
             }.getOrDefault(emptyList())
-        } ?: listOf(BrowserBookmark("qiwuli", "栖物里", "https://qiwuli.com/", true))
+        } ?: listOf(BrowserBookmark("portal", "栖物里", "https://qiwuli.com/", true))
     )
         private set
     var order by mutableStateOf(BookmarkOrder.entries.firstOrNull { it.name == prefs.getString("bookmarkOrder", null) } ?: BookmarkOrder.Manual)
@@ -49,6 +49,27 @@ internal class BrowserBookmarks(private val prefs: SharedPreferences) {
         private set
     var lastFolder by mutableStateOf(prefs.getString("bookmarkLastFolder", null))
         private set
+
+    init {
+        if (!prefs.getBoolean("portal-bookmarks-v3", false)) {
+            val legacy = !prefs.getBoolean("business-site-bookmarks-v2", false)
+            val migrated = entries.mapNotNull { entry ->
+                val uri = entry.url?.let { runCatching { URI(it) }.getOrNull() }
+                val site = uri?.host?.lowercase() in setOf("qiwuli.com", "www.qiwuli.com")
+                when {
+                    !site -> entry
+                    legacy && uri?.path.orEmpty().trim('/').substringBefore('/') in
+                        setOf("projects", "journal", "lab", "about", "contact", "404") -> null
+                    uri?.path.orEmpty().trim('/').isEmpty() &&
+                        (entry.id in setOf("qiwuli", "digital-business") || entry.title in setOf("数字化业务", "Digital Business")) ->
+                        entry.copy(id = UUID.randomUUID().toString(), title = "栖物里")
+                    else -> entry
+                }
+            }
+            if (migrated != entries) update(migrated)
+            prefs.edit().remove("business-site-bookmarks-v2").putBoolean("portal-bookmarks-v3", true).apply()
+        }
+    }
 
     fun rememberFolder(id: String?) {
         lastFolder = id

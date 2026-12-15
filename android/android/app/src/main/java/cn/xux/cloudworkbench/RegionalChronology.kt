@@ -3,22 +3,7 @@ package cn.xux.cloudworkbench
 internal data class RegionalPeriod(val id: String, val name: String, val dates: String, val summary: String)
 
 internal val regionalChronologies = mapOf(
-    HistoryRegion.China to listOf(
-        RegionalPeriod("neolithic", "新石器时代的区域文化", "约公元前七千纪至前三千纪", "贾湖、河姆渡和良渚分属不同区域。骨笛、木构建筑和玉器展示了多种聚落传统。"),
-        RegionalPeriod("xia", "夏与早期青铜文化", "约前二千纪前半叶", "传世文献将夏列于商前。考古可见早期城市与青铜生产，遗址与具体王朝的对应仍有讨论。"),
-        RegionalPeriod("shang", "商", "约前16世纪—前11世纪", "晚商王室以甲骨记录占卜，铸铜工匠留下陶范。两类材料分别保存了王室与作坊的活动。"),
-        RegionalPeriod("zhou", "周：西周与东周", "约前11世纪—前256年", "从分封与宗法秩序到春秋战国的诸侯竞争，不同政治共同体并存。"),
-        RegionalPeriod("qin", "秦", "前221—前206年", "秦完成统一，把郡县和统一政令推向更大疆域。"),
-        RegionalPeriod("han", "汉", "前206年—公元220年，中有新朝", "西汉与东汉围绕郡国、边郡和交通组织帝国，期间经历王莽代汉。"),
-        RegionalPeriod("division", "魏晋南北朝", "220—589年", "北方多政权并立与南方政权更迭交错发生。敦煌开窟可放回河西走廊的佛教传播中阅读。"),
-        RegionalPeriod("sui", "隋", "581—618年", "隋结束长期分裂，运河工程把南北运输与征发劳役联系起来。"),
-        RegionalPeriod("tang", "唐", "618—907年", "长安汇聚各地来客。陶俑中的服饰和骑乘形象，为制度史补上城市生活的线索。"),
-        RegionalPeriod("five", "五代十国", "907—979年", "中原数次更换王朝，江南、巴蜀等地另有政权，统一过程延续到宋初。"),
-        RegionalPeriod("song", "宋与辽、西夏、金", "10—13世纪", "多个政权长期并存。四川交子的流通呈现宋代城市商业中的信用与支付问题。"),
-        RegionalPeriod("yuan", "元", "1271—1368年", "元朝以大都为政治中心，行省、驿站和长途运输联结广阔地域。"),
-        RegionalPeriod("ming", "明", "1368—1644年", "赋役与市场交易更多使用白银，中国市场与跨海贸易的联系加深。"),
-        RegionalPeriod("qing", "清", "1636年定国号，1644年入关—1912年退位", "清代政治版图与对外关系多次变化。通商条约和清帝退位构成晚清两个不同性质的转折。"),
-        RegionalPeriod("republic", "中华民国在大陆时期", "1912—1949年", "清帝退位与民国建立宣告政体转换，此后经历政权更迭与战争。此处以大陆政权更替划界。"),
+    HistoryRegion.China to earlyChinaPeriods + listOf(
         RegionalPeriod("prc-founding", "建国、制度与工业化起步", "1949—1957年", "婚姻制度、宪法与工业计划相继建立。观察新国家怎样进入婚姻登记、工厂生产和粮食供应。"),
         RegionalPeriod("prc-adjust", "大跃进、饥荒与经济调整", "1958—1965年", "公社化和高指标影响粮食生产、征购与分配。阅读困难年代的家庭生计，也要区分全国政策与地方后果。"),
         RegionalPeriod("prc-cultrev", "文化大革命与制度转折", "1966—1977年", "政治运动打断教育、创作和职业生涯。卫星发射与外交转折发生在同一时期，恢复高考重新打开求学渠道。"),

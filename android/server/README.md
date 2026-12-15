@@ -27,14 +27,16 @@ npm test
 
 - 程序目录为 `~/.local/lib/cloud-workbench`。业务数据位于 `~/.local/share/cloud-workbench`，其中 `workbench.db` 保存会话。生产更新源由[独立签名服务](ops/release-service/README.md)写入，网关通过 `APP_UPDATES_DIR` 读取。
 - 在服务器项目副本运行 `bash android/server/ops/deploy-gateway.sh --check <提交SHA>` 验证 GitHub `main` 的当前提交。获授权后通过 `--deploy` 部署网关源码和依赖，并由既有运维入口在空闲时重启。部署数据库迁移前先做一致性备份。需要回退时把修正或回退提交合入 `main` 并重新部署。
-- 工作台域名的 HTTP 和 TLS 拒绝配置见 [Nginx 切换脚本](ops/close-workbench-web-ingress.sh)。生产工作区由数据目录的 `projects.json` 配置。`cloud-workbench` 指向 `/home/xux/projects/cloud-workbench`，用于开发和验证工作台本身。源码、云端构建与正式发布流程见[项目开发说明](../../AGENTS.md)。
+- 工作台域名的 HTTP 和 TLS 拒绝配置见 [Nginx 切换脚本](ops/close-workbench-web-ingress.sh)。网关动态读取 `/home/xux/projects` 的直接子目录。工作区稳定 ID 是目录名；README 的「工作区信息」保存显示名称、介绍和技能提示词。新增目录会生成 README，改名、删除和元数据变更在下次读取生效。`cloud-workbench` 指向 `/home/xux/projects/cloud-workbench`，用于开发和验证工作台本身。源码、云端构建与正式发布流程见[项目开发说明](../../AGENTS.md)。
 - 手机密钥的绑定规则见 [SSH 业务连接](ops/ssh-mobile.md)。
+
+工作区发现跳过以点开头的隐藏目录，不在其中生成 README。发布暂存、校验材料和数据库备份应放在项目根目录之外。修改显示名称与介绍时只更新 README 的工作区信息，保持物理目录名和历史会话关联不变。
 
 退役清理通过 Nginx 配置、运行状态和旧规则检查验收。证书续期单独管理。关闭工作台域名的公网解析时，现有 HTTP-01 续期无法完成。如继续使用公开受信证书，采用 DNS-01 验证。
 
 ## 工作区与会话模型
 
-在 `projects.json` 的数组中登记 ID 为 `cloud-assistant` 的「云端助理」及其独立绝对路径。网关将此工作区设为新会话默认，并通过项目目录接口告知 APP。配置首项仍作为历史旧会话缺少工作区字段时的归属。
+云端助理工作区的目录名为 `cloud-assistant`。存在该目录时默认选择云端助理。
 
 模型列表从服务器 Codex 的 `model/list` 读取，过滤隐藏项。网关验证选择并写入会话记录，下轮通过 `turn/start` 使用该模型。恢复同一 Codex 会话时继续应用该选择。已有工作区停用或会话正在执行时禁止切换。
 

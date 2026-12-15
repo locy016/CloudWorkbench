@@ -3,6 +3,7 @@ package cn.xux.cloudworkbench
 import android.graphics.Bitmap
 import android.app.Application
 import android.app.UiAutomation
+import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
@@ -11,13 +12,14 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.ViewModelStore
 import org.json.JSONObject
 import org.junit.Before
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,11 +31,23 @@ import kotlin.concurrent.thread
 /** UI-only acceptance. Does not send messages, approve tasks, or publish upgrades. */
 @RunWith(AndroidJUnit4::class)
 class InterfaceReviewTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = createEmptyComposeRule()
+    private val instrument = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
 
     @Before fun keepVisible() {
-        compose.activity.runOnUiThread {
-            compose.activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Avoid the test runner's helper activity, which some tablet ROMs block on teardown.
+        activity = instrument.startActivitySync(Intent(instrument.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        instrument.runOnMainSync {
+            activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    @After fun finishActivity() {
+        if (::activity.isInitialized) {
+            instrument.runOnMainSync { if (!activity.isFinishing) activity.finish() }
+            instrument.waitForIdleSync()
         }
     }
 
@@ -52,7 +66,6 @@ class InterfaceReviewTest {
             compose.onAllNodesWithText("已连接").fetchSemanticsNodes().isNotEmpty()
         }
         tab("会话")
-        val activity = compose.activity
         val prefs = activity.getSharedPreferences("ui", 0)
         val previous = listOf("project", "preferred-workspace", "thread-cloud", "thread")
             .associateWith { prefs.getString(it, null) }
@@ -66,9 +79,9 @@ class InterfaceReviewTest {
         try {
             select("cloud-assistant")
             compose.onNodeWithTag("startVoiceChat").assertIsDisplayed()
-            select("qiwuli-site")
+            select("qiwuli-management")
             compose.onNodeWithTag("startVoiceChat").assertDoesNotExist()
-            select("server-ops")
+            select("cloud-workbench")
             compose.onNodeWithTag("startVoiceChat").assertDoesNotExist()
         } finally {
             compose.runOnUiThread { activity.finish() }
@@ -78,7 +91,21 @@ class InterfaceReviewTest {
         }
     }
 
-    @Test fun workspacePickerShowsEveryServerDirectory() {
+    @Test fun workspacePickerShowsPurposeAndOptionalDirectories() {
+        val prefs = activity.getSharedPreferences("ui", 0)
+        val previous = listOf("project", "preferred-workspace", "thread-cloud", "thread")
+            .associateWith { prefs.getString(it, null) }
+        try {
+            reviewWorkspaceMenu()
+        } finally {
+            compose.runOnUiThread { activity.finish() }
+            val edit = prefs.edit()
+            previous.forEach { (key, value) -> edit.putString(key, value) }
+            edit.commit()
+        }
+    }
+
+    private fun reviewWorkspaceMenu() {
         compose.waitUntil(90_000) {
             compose.onAllNodesWithText("已连接").fetchSemanticsNodes().isNotEmpty()
         }
@@ -87,15 +114,25 @@ class InterfaceReviewTest {
             compose.onAllNodes(hasTestTag("projectPicker") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("projectPicker").performClick()
-        compose.onNodeWithTag("workspacePickerMenu").assertWidthIsEqualTo(344.dp)
+        compose.onNodeWithTag("workspacePickerMenu").assertIsDisplayed()
         compose.onNodeWithTag("project-cloud-assistant").assertTextContains("云端助理")
-        compose.onNodeWithText("云端助理 · 默认", useUnmergedTree = true).assertDoesNotExist()
-        for (name in listOf("cloud-assistant", "qiwuli-site", "server-ops")) {
-            compose.onNodeWithText("/home/xux/projects/$name", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("project-qiwuli-management").assertTextContains("栖物里门户").assertTextContains("网站内容", substring = true)
+        compose.onNodeWithTag("project-study-desk").assertTextContains("学习桌安装包")
+        compose.onNodeWithTag("project-study-desk-admin").assertTextContains("学习桌管理后台")
+        compose.onNodeWithText("/home/xux/projects/", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(".study-desk-device-release", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        screenshot("workspace-overview")
+        compose.onNodeWithTag("workspacePaths").performClick()
+        for (name in listOf("cloud-assistant", "qiwuli-management", "cloud-workbench")) {
+            compose.onNodeWithText("/home/xux/projects/$name", useUnmergedTree = true).assertExists()
         }
         compose.onNodeWithTag("project-server-gateway").assertDoesNotExist()
         compose.onNodeWithText("/home/xux/.local/lib/cloud-workbench", useUnmergedTree = true).assertDoesNotExist()
         screenshot("workspace-paths")
+        compose.onNodeWithTag("workspacePaths").performClick()
+        compose.onNodeWithTag("project-study-desk-admin").performScrollTo().performClick()
+        compose.onNodeWithTag("projectPicker").assertTextContains("学习桌管理后台")
+        screenshot("workspace-conversation")
     }
 
     @Test fun navigationAndCredentialConfirmation() {
@@ -109,7 +146,7 @@ class InterfaceReviewTest {
         compose.onNodeWithTag("menuClose").assertIsDisplayed().performClick()
         compose.onNodeWithTag("nav-云端").assertDoesNotExist()
         compose.waitUntil(10000) {
-            val bars = androidx.core.view.ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+            val bars = androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
             bars != null && !bars.isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()) &&
                 !bars.isVisible(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
         }
@@ -121,7 +158,7 @@ class InterfaceReviewTest {
         compose.onNodeWithTag("newChat").assertContentDescriptionEquals("新对话")
         compose.onNodeWithTag("projectPicker").performClick()
         compose.onNodeWithTag("project-default").assertDoesNotExist()
-        compose.onNodeWithTag("project-qiwuli-site").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("project-qiwuli-management").assertIsDisplayed().performClick()
         screenshot("conversation")
         compose.onNodeWithTag("conversationHistory").performClick()
         compose.waitUntil(15000) {
@@ -160,7 +197,6 @@ class InterfaceReviewTest {
         val singleLineHeight = input.fetchSemanticsNode().boundsInWindow.height
         val draft = (1..15).joinToString("\n") { "第 ${it} 行 · 界面验收草稿" }
         input.performClick().performTextReplacement(draft)
-        val activity = compose.activity
         val camera = File(activity.cacheDir, "camera").apply { mkdirs() }
         val sample = File.createTempFile("composer-review-", ".png", camera)
         sample.outputStream().use { output ->
@@ -178,12 +214,12 @@ class InterfaceReviewTest {
             model.importImages(model.draftKey, listOf(uri), sample)
         }
         compose.waitUntil(10000) { compose.onAllNodesWithTag("draftImagePreview").fetchSemanticsNodes().isNotEmpty() }
-        compose.activity.runOnUiThread {
-            androidx.core.view.WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView)
+        activity.runOnUiThread {
+            androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .show(androidx.core.view.WindowInsetsCompat.Type.ime())
         }
         compose.waitUntil(10000) {
-            androidx.core.view.ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+            androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)
                 ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
         }
         android.os.SystemClock.sleep(900)
@@ -197,7 +233,7 @@ class InterfaceReviewTest {
                 expandedHeight <= singleLineHeight + 48 * density + 2)
         }
         compose.onNodeWithTag("attachmentMenu").assertIsDisplayed()
-        val window = compose.activity.window.decorView
+        val window = activity.window.decorView
         val imeBottom = androidx.core.view.ViewCompat.getRootWindowInsets(window)
             ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
         // Check docked insets, then use a screen-level tap that the keyboard could intercept.
@@ -243,7 +279,7 @@ class InterfaceReviewTest {
     @Test fun fixedServerDisclosesRecoveryOnlyOnDemand() {
         compose.connectWorkbenchIfNeeded()
         tab("设置")
-        compose.onNodeWithText(WORKBENCH_DOMAIN).assertIsDisplayed()
+        compose.onNodeWithText(DEFAULT_HOST).assertIsDisplayed()
         compose.onNodeWithText("状态：已连接").assertIsDisplayed()
         compose.onNodeWithTag("disconnect").assertDoesNotExist()
         compose.onNodeWithTag("reconnect").assertDoesNotExist()

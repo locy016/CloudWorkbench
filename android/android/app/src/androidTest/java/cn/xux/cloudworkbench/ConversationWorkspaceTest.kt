@@ -30,8 +30,8 @@ class ConversationWorkspaceTest {
             compose.openWorkbenchTab("会话")
             compose.onNodeWithTag("newChat").performClick()
             compose.onNodeWithTag("projectPicker").performClick()
-            compose.onNodeWithTag("project-qiwuli-site").assertExists()
-            compose.onNodeWithTag("project-server-ops").assertExists()
+            compose.onNodeWithTag("project-qiwuli-management").assertExists()
+            compose.onNodeWithTag("project-cloud-workbench").assertExists()
             compose.onNodeWithTag("project-cloud-assistant").assertTextContains("云端助理").performClick()
 
             val picker = compose.onNodeWithTag("conversationModelPicker")

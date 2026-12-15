@@ -1,3 +1,0 @@
-User-agent: *
-Allow: /
-Sitemap: https://qiwuli.com/sitemap.xml

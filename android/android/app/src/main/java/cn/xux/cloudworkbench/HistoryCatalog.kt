@@ -4,7 +4,7 @@ import cn.xux.cloudworkbench.HistoryLens.*
 import cn.xux.cloudworkbench.HistoryRegion.*
 
 internal enum class HistoryRegion(val label: String, val scope: String) {
-    China("中国", "沿黄河、长江流域及后世中国，观察聚落、国家与社会的变化。"),
+    China("中国", "从史前聚落、历代王朝与并行政权，追踪到近现代。并读中原、江南、草原、高原与西南地区的历史。"),
     Egypt("尼罗河流域", "以尼罗河下游为中心，从古埃及追踪至当代埃及。"),
     Iraq("两河流域", "沿底格里斯河和幼发拉底河，观察古代城邦、帝国与今伊拉克。"),
     India("南亚", "从今巴基斯坦的印度河城市，延伸至印度次大陆及当代印度。"),
@@ -25,7 +25,8 @@ internal enum class HistoryLens(val label: String) {
 
 internal data class HistoryEvent(
     val region: HistoryRegion, val lens: HistoryLens, private val localPeriods: String, val date: String, val title: String,
-    val detail: String, val reading: String, val url: String, val trail: HistoryTrail? = null, val regionalLead: Boolean = false
+    val detail: String, val reading: String, val url: String, val trail: HistoryTrail? = null, val regionalLead: Boolean = false,
+    val sortYear: Int? = null
 ) {
     val localPeriodIds = localPeriods.split('|').toSet()
 }
@@ -43,8 +44,8 @@ internal val historyEras = listOf(
     ), listOf(
         HistoryEvent(Japan, Society, "jomon", "约公元前13000年起", "绳文聚落依水而居", "北日本的沿海与林地为渔猎采集提供了稳定食物。遗址留下居所、墓地与仪式空间，让人看到农业出现以前的定居生活。", "联合国教科文组织 · 北日本绳文遗址", "https://whc.unesco.org/en/list/1632/"),
         HistoryEvent(India, Economy, "village", "新石器时代", "梅尔格尔村落储粮与饲养牲畜", "今巴基斯坦的梅尔格尔发现了泥砖储藏设施、谷物与家畜遗存。沿山口移动的人群逐渐形成聚落，也发展出珠饰等手工业。", "联合国教科文组织 · 梅尔格尔", "https://whc.unesco.org/en/tentativelists/1876/"),
-        HistoryEvent(China, Ideas, "neolithic", "距今八千余年", "贾湖人把鹤骨制成吹奏乐器", "河南舞阳出土的骨笛以中空鸟骨钻孔制成，管身还留有划分音孔位置的刻痕。孔距与可吹出的音高，为研究史前音乐提供了实物依据。", "河南博物院 · 贾湖骨笛", "https://www.chnmus.net/ch/collection/treasure/details.html?id=508164979145447651"),
-        HistoryEvent(China, Technology, "neolithic", "约公元前5000年", "河姆渡人以木构营造家园", "长江下游湿润的环境保存了木构件、骨耜和稻谷遗存。它们把当地人的建筑技术与稻作生活联系在一起。", "浙江省政府 · 河姆渡遗址博物馆", "https://www.ezhejiang.gov.cn/2017-12/15/c_393331.htm")
+        HistoryEvent(China, Ideas, "neolithic", "距今八千余年", "贾湖人把鹤骨制成吹奏乐器", "河南舞阳出土的骨笛以中空鸟骨钻孔制成，管身还留有划分音孔位置的刻痕。孔距与可吹出的音高，为研究史前音乐提供了实物依据。", "河南博物院 · 贾湖骨笛", "https://www.chnmus.net/ch/collection/treasure/details.html?id=508164979145447651", sortYear = -6500),
+        HistoryEvent(China, Technology, "neolithic", "约公元前5000年", "河姆渡人以木构营造家园", "长江下游湿润的环境保存了木构件、骨耜和稻谷遗存。它们把当地人的建筑技术与稻作生活联系在一起。", "浙江省政府 · 河姆渡遗址博物馆", "https://www.ezhejiang.gov.cn/2017-12/15/c_393331.htm", sortYear = -5000)
     )),
     HistoryEra("城市与早期文明", "约公元前4000—前1000年", "四个河流区域留下了不同的城市印记：从记录粮食的泥板，到调水的堤坝与规划整齐的街巷。", mapOf(
         China to "良渚以稻作和水利支撑城址，玉琮显现出礼仪传统。到晚商，甲骨和陶范分别留下王室问卜与工匠生产的线索。",
@@ -52,18 +53,18 @@ internal val historyEras = listOf(
         Iraq to "乌鲁克人用泥板记下物资收支。乌尔墓葬中的棋盘与琴饰，还保存了城市社会游戏和音乐的形象。",
         India to "哈拉帕文明的城市把砖屋、街道和排水设施连在一起。印章上的动物与尚待释读的符号留下另一类线索。"
     ), listOf(
-        HistoryEvent(China, Economy, "neolithic", "约公元前3300—前2300年", "良渚以稻作支撑古城", "太湖流域的稻作聚落修筑堤坝、营建城址。城内外墓葬中不均等的玉器组合，为理解社会分层提供了线索。", "联合国教科文组织 · 良渚古城遗址", "https://whc.unesco.org/en/list/1592/"),
+        HistoryEvent(China, Economy, "neolithic", "约公元前3300—前2300年", "良渚以稻作支撑古城", "太湖流域的稻作聚落修筑堤坝、营建城址。城内外墓葬中不均等的玉器组合，为理解社会分层提供了线索。", "联合国教科文组织 · 良渚古城遗址", "https://whc.unesco.org/en/list/1592/", sortYear = -3300),
         HistoryEvent(Iraq, Technology, "uruk", "约公元前3200年", "乌鲁克用泥板记账", "在今伊拉克南部，乌鲁克的大型公共建筑与早期泥板文书出现在同一座城市。记录物资收支的需要，给文字留下了早期的使用场景。", "大都会艺术博物馆 · 乌鲁克", "https://www.metmuseum.org/essays/uruk-the-first-city"),
         HistoryEvent(India, Society, "harappa", "约公元前2600—前1900年", "印度河城市铺设排水系统", "摩亨佐达罗的砖屋、街道与排水设施展现出协调营建的能力。城市位于今巴基斯坦，属于跨越今天国界的哈拉帕文明。", "联合国教科文组织 · 摩亨佐达罗", "https://whc.unesco.org/en/list/138/"),
         HistoryEvent(India, Ideas, "harappa", "约公元前2600—前1900年", "印度河印章并置独角兽与刻符", "一枚皂石印章残件把侧身的独角兽形象与一行符号刻在一起。符号尚未得到公认的释读，读者能辨认图像与排列，难以确定持有者的姓名或意图。", "大都会艺术博物馆 · 印度河印章残件", "https://www.metmuseum.org/art/collection/search/324064"),
         HistoryEvent(Iraq, Society, "early", "约公元前2600—前2400年", "乌尔棋盘留下二十个游戏格", "乌尔王墓出土的棋盘以贝壳拼成二十格，其中有花形与圆点图案。木质底板已经腐朽，镶片保留的位置帮助考古人员复原了棋盘。", "大英博物馆 · 乌尔王室棋盘", "https://artsandculture.google.com/asset/the-royal-game-of-ur/MwE2MMZNSKiTwQ?hl=en"),
         HistoryEvent(Egypt, Governance, "old", "约公元前26世纪", "吉萨高原建起王室金字塔", "古王国第四王朝在尼罗河西岸营建王室墓地。采石、运输、给养与施工把各类劳动者组织到同一项长期工程中。", "联合国教科文组织 · 孟菲斯及其墓地", "https://whc.unesco.org/en/list/86/"),
         HistoryEvent(Iraq, Ideas, "early", "约公元前2450年", "乌尔琴饰描绘动物奏乐", "乌尔王墓出土的里拉琴饰板以贝壳镶嵌分层画面，其中一只动物正在弹琴。把这幅图放回琴身上看，乐器本身也是当时人讲述宴饮与音乐的媒介。", "宾夕法尼亚大学博物馆 · 乌尔里拉琴饰板", "https://artsandculture.google.com/asset/lyre-fragment-plaque/YQEURJPNFUUx-Q?hl=en"),
-        HistoryEvent(China, Ideas, "neolithic", "约公元前2400年", "良渚玉琮在四角刻出面纹", "这件玉琮外方内圆，四角浅刻眼和口组成的面纹。器形和纹样可以直接观察，其在仪式中的具体含义仍待解释。", "大都会艺术博物馆 · 良渚玉琮", "https://www.metmuseum.org/art/collection/search/72376"),
+        HistoryEvent(China, Ideas, "neolithic", "约公元前2400年", "良渚玉琮在四角刻出面纹", "这件玉琮外方内圆，四角浅刻眼和口组成的面纹。器形和纹样可以直接观察，其在仪式中的具体含义仍待解释。", "大都会艺术博物馆 · 良渚玉琮", "https://www.metmuseum.org/art/collection/search/72376", sortYear = -2400),
         HistoryEvent(Egypt, Ideas, "old", "约公元前24世纪", "乌纳斯墓室刻入《金字塔文》", "萨卡拉的乌纳斯金字塔将丧葬咒文刻在内部墙面。铭文旨在帮助逝去的国王进入来世，让王室对死亡的理解留下可读的文字。", "埃及旅游与文物部 · 乌纳斯金字塔", "https://egymonuments.gov.eg/monuments/pyramid-of-unas/"),
-        HistoryEvent(China, Ideas, "shang", "约公元前13世纪起", "殷墟甲骨留下王室问卜", "晚商王室在龟甲和兽骨上留下关于收成、天气和征伐的记录。甲骨把考古发现与当时人的语言和关切连接起来。", "联合国教科文组织 · 殷墟", "https://whc.unesco.org/en/list/1114/"),
+        HistoryEvent(China, Ideas, "shang", "约公元前13世纪起", "殷墟甲骨留下王室问卜", "晚商王室在龟甲和兽骨上留下关于收成、天气和征伐的记录。甲骨把考古发现与当时人的语言和关切连接起来。", "联合国教科文组织 · 殷墟", "https://whc.unesco.org/en/list/1114/", sortYear = -1250),
         HistoryEvent(Egypt, Society, "new", "约公元前13世纪", "王墓工匠一家几代做同一门手艺", "在底比斯西岸，孔苏与父亲同为修造王墓的工匠，子孙也进入工队。家族合葬墓留下的姓名和器物，让几代人的职业联系得以辨认。", "大都会艺术博物馆 · 新王国埃及的工匠墓", "https://www.metmuseum.org/essays/an-artisans-tomb-in-new-kingdom-egypt"),
-        HistoryEvent(China, Society, "shang|zhou", "商末周初", "殷墟陶范留下铸铜工匠的工作痕迹", "安阳孝民屯作坊留下了铸造凤鸟纹青铜酒器的陶范。陶范与成器上的细节可以互相比对，至于工匠在政权更替后怎样继续生产，仍有不同解释。", "中国社会科学网 · 从孝民屯到石鼓山", "https://www.cssn.cn/lsx/lsx_kgx/202210/t20221024_5552695.shtml")
+        HistoryEvent(China, Society, "shang|zhou", "商末周初", "殷墟陶范留下铸铜工匠的工作痕迹", "安阳孝民屯作坊留下了铸造凤鸟纹青铜酒器的陶范。陶范与成器上的细节可以互相比对，至于工匠在政权更替后怎样继续生产，仍有不同解释。", "中国社会科学网 · 从孝民屯到石鼓山", "https://www.cssn.cn/lsx/lsx_kgx/202210/t20221024_5552695.shtml", sortYear = -1046)
     )),
     HistoryEra("古典传统与帝国", "约公元前1000年—公元300年", "大国怎样治理陌生的土地？城墙、石刻和郡县各自记录了统治者组织疆域的办法。", mapOf(
         China to "秦兼并六国后推行郡县、统一度量衡，使中央政令和通行标准进入地方治理。",
@@ -74,7 +75,7 @@ internal val historyEras = listOf(
         HistoryEvent(Iraq, Governance, "babylon", "公元前626—前539年", "巴比伦成为帝国都城", "新巴比伦王国以巴比伦为都。宫殿、城墙与仪式大道既组织了城市空间，也在节庆与巡游中展示王权。", "联合国教科文组织 · 巴比伦", "https://whc.unesco.org/en/list/278/"),
         HistoryEvent(India, Ideas, "maurya", "公元前3世纪", "阿育王把诏令刻在石上", "孔雀王朝的石柱与摩崖刻文分布在多地。君主关于行为、宽容和治理的主张，以适合当地的语言和文字向外传达。", "印度提交的世界遗产预备名单 · 阿育王敕令遗址", "https://whc.unesco.org/en/tentativelists/6803"),
         HistoryEvent(India, Ideas, "maurya", "公元前3世纪起", "桑奇佛塔成为佛教礼敬场所", "今印度中部的桑奇陆续建起佛塔、寺院和石柱。后世增建的门楼和雕刻表明，同一处礼敬空间曾被多代社群使用和修整。", "联合国教科文组织 · 桑奇佛教古迹", "https://whc.unesco.org/en/list/524/"),
-        HistoryEvent(China, Governance, "qin", "公元前221年", "秦统一六国并推行郡县", "秦在兼并各国后推行郡县管理，并统一度量衡等制度。地方行政与中央之间建立起更直接的联系。", "中国国家博物馆 · 古代中国秦汉时期", "https://www.chnmuseum.cn/portals/0/web/zt/gudai/detail4.html"),
+        HistoryEvent(China, Governance, "qin", "公元前221年", "秦统一六国并推行郡县", "秦在兼并各国后推行郡县管理，并统一度量衡等制度。地方行政与中央之间建立起更直接的联系。", "中国国家博物馆 · 古代中国秦汉时期", "https://www.chnmuseum.cn/portals/0/web/zt/gudai/detail4.html", sortYear = -221),
         HistoryEvent(Egypt, Economy, "roman", "公元前30年", "埃及纳入罗马统治", "公元前30年，罗马将埃及并入帝国。作为行省的埃及既向罗马提供粮食，也贡献了可观的税收，尼罗河谷的收成由此牵动地中海另一端的城市。", "大都会艺术博物馆 · 罗马统治下的埃及", "https://www.metmuseum.org/essays/roman-egypt")
     )),
     HistoryEra("区域交流的扩展", "约300—1000年", "运河、都城和书籍连接远方。观察粮食、工匠与知识如何在不同政权之间流动。", mapOf(
@@ -85,10 +86,10 @@ internal val historyEras = listOf(
         Japan to "奈良成为宫廷与寺院集中的都城；皇室献给东大寺的器物把宫廷生活与佛教仪式联系起来。",
         France to "法兰克国王查理曼在罗马加冕，其帝国横跨今法、德等地，西欧王权与教会的联系加深。"
     ), listOf(
-        HistoryEvent(China, Ideas, "division", "公元366年起", "敦煌莫高窟以壁画讲述佛教故事", "敦煌位于丝路交通要地，洞窟中的壁画和塑像把佛教故事留在往来人群经过的绿洲。持续千年的开窟与供养留下了不同时代的图像。", "联合国教科文组织 · 莫高窟", "https://whc.unesco.org/en/list/440/"),
+        HistoryEvent(China, Ideas, "division", "公元366年起", "敦煌莫高窟以壁画讲述佛教故事", "敦煌位于丝路交通要地，洞窟中的壁画和塑像把佛教故事留在往来人群经过的绿洲。持续千年的开窟与供养留下了不同时代的图像。", "联合国教科文组织 · 莫高窟", "https://whc.unesco.org/en/list/440/", sortYear = 366),
         HistoryEvent(India, Ideas, "deccan", "公元5—6世纪", "阿旃陀以石窟壁画描绘佛教叙事", "印度德干高原的阿旃陀在早期洞窟之后又开凿了一批佛教石窟。壁画和雕塑把故事安排在礼拜或居住空间中，是观察古印度绘画的重要材料。", "联合国教科文组织 · 阿旃陀石窟", "https://whc.unesco.org/en/list/242/"),
-        HistoryEvent(China, Economy, "sui", "605年起", "隋代扩建大运河", "隋代分段开凿和整治水道，连接南北水系。江淮粮食和物资得以沿水路运往北方政治中心。", "联合国教科文组织 · 大运河", "https://whc.unesco.org/en/list/1443/"),
-        HistoryEvent(China, Society, "tang", "唐代", "骑马女俑留下唐代女性衣着的形象", "一件施三彩釉的陶俑把女子与坐骑塑为一体，骑姿与衣着都清晰可见。随葬人像保存了特定阶层塑造出行形象的方式。", "大都会艺术博物馆 · 唐代骑马女俑", "https://www.metmuseum.org/art/collection/search/42379"),
+        HistoryEvent(China, Economy, "sui", "605年起", "隋代扩建大运河", "隋代分段开凿和整治水道，连接南北水系。江淮粮食和物资得以沿水路运往北方政治中心。", "联合国教科文组织 · 大运河", "https://whc.unesco.org/en/list/1443/", sortYear = 605),
+        HistoryEvent(China, Society, "tang", "唐代", "骑马女俑留下唐代女性衣着的形象", "一件施三彩釉的陶俑把女子与坐骑塑为一体，骑姿与衣着都清晰可见。随葬人像保存了特定阶层塑造出行形象的方式。", "大都会艺术博物馆 · 唐代骑马女俑", "https://www.metmuseum.org/art/collection/search/42379", sortYear = 700),
         HistoryEvent(Japan, Governance, "nara", "710年", "平城京成为都城", "奈良的新都汇集宫城、寺院和官署。街区规划与建筑既吸收东亚大陆经验，也形成列岛自身的政治和宗教中心。", "联合国教科文组织 · 古都奈良", "https://whc.unesco.org/en/list/870/"),
         HistoryEvent(Japan, Ideas, "nara", "756年", "光明皇后把圣武天皇遗物献给东大寺", "圣武天皇去世后，光明皇后将其生前所用的器物献给东大寺。正仓院保存的这一批器物，将奈良宫廷的物质生活与佛教追荐联系起来。", "东京国立博物馆 · 正仓院宝物", "https://www.tnm.jp/modules/r_free_page/index.php?id=1968&lang=en"),
         HistoryEvent(France, Governance, "carolingian", "800年", "查理曼在罗马加冕", "法兰克国王接受皇帝冠冕。这个横跨今法国、德国等地的帝国，加深了西欧王权与罗马教会的联系。", "大都会艺术博物馆 · 中欧公元500至1000年", "https://82nd-and-fifth.metmuseum.org/toah/ht/06/euwc.html"),
@@ -104,7 +105,7 @@ internal val historyEras = listOf(
         Germany to "吕贝克等汉萨商镇通过海运交换货物，城市之间为共同的商业利益协商互助。",
         America to "密西西比文化人群在卡霍基亚营建土丘、广场与居住区，形成北美内陆的城市中心。"
     ), listOf(
-        HistoryEvent(China, Economy, "song", "11世纪初", "四川商人使用交子", "铁钱沉重，商人使用可兑换的纸质凭证。北宋随后接管发行，使地方商业实践进入官方货币管理。", "何平 · 传统中国纸币的发展路径", "https://www.nopss.gov.cn/n1/2024/0122/c219544-40163919.html"),
+        HistoryEvent(China, Economy, "song", "11世纪初", "四川商人使用交子", "铁钱沉重，商人使用可兑换的纸质凭证。北宋随后接管发行，使地方商业实践进入官方货币管理。", "何平 · 传统中国纸币的发展路径", "https://www.nopss.gov.cn/n1/2024/0122/c219544-40163919.html", sortYear = 1020),
         HistoryEvent(Egypt, Society, "fatimid", "法蒂玛时期，约11—12世纪", "开罗婚嫁清单逐项登记嫁妆", "开罗文书库保存的犹太新娘嫁妆清单，把衣物和家庭财物写入婚嫁文书。研究者由这些具体物件观察家庭如何安排婚事与财产。", "《犹太研究评论》 · 法蒂玛时期的三份嫁妆清单", "https://www.cambridge.org/core/journals/ajs-review/article/abs/three-trousseaux-of-jewish-brides-from-the-fatimid-period/2470B5BF9E7176246B4D9B2114645592"),
         HistoryEvent(America, Society, "native", "约1050年起", "卡霍基亚聚落迅速扩展", "在今伊利诺伊州，密西西比文化人群建造大型土丘、广场和居住区。当地的城市生活比欧洲殖民者抵达早了数百年。", "联合国教科文组织 · 卡霍基亚", "https://whc.unesco.org/en/list/198/"),
         HistoryEvent(France, Ideas, "capet", "12—13世纪", "沙特尔以彩窗讲述宗教故事", "沙特尔主教座堂把人物与故事排入一块块彩色玻璃。光线从窗外透过时，建筑本身成了观看故事的场所。", "沙特尔主教座堂 · 彩绘玻璃窗", "https://www.cathedrale-chartres.org/en/cathedrale/monument/the-stained-glass-windows/"),
@@ -124,7 +125,7 @@ internal val historyEras = listOf(
         HistoryEvent(Brazil, Economy, "colony", "16世纪", "巴西沿海扩展蔗糖种植园", "葡萄牙殖民者在沿海建立种植园和糖坊。对外贸易的增长与强迫原住民劳动、跨大西洋贩运非洲奴隶紧密相连。", "布朗大学图书馆 · 巴西的商站与糖坊", "https://library.brown.edu/create/fivecenturiesofchange/chapters/chapter-1/feitorias-and-engenhos/"),
         HistoryEvent(India, Governance, "mughal", "1526年", "莫卧儿王朝在北印度建立", "巴布尔在帕尼帕特击败以德里为中心的洛迪王朝，开启莫卧儿王朝的统治。此后北印度的控制权仍经历争夺，王朝的版图逐步形成。", "大都会艺术博物馆 · 南亚1400至1600年", "https://82nd-and-fifth.metmuseum.org/toah/ht/08/ssa.html"),
         HistoryEvent(Russia, Governance, "tsar", "1547年", "伊凡四世加冕为沙皇", "莫斯科大公伊凡四世在1547年加冕，正式采用沙皇头衔。在他的统治下，喀山和阿斯特拉罕被并入，莫斯科的统治范围沿伏尔加河扩大。", "卢浮宫 · 伊凡四世与沙皇权力", "https://mini-site.louvre.fr/sainte-russie/EN/html/1.6.html"),
-        HistoryEvent(China, Economy, "ming", "16世纪后期", "白银流入明代市场", "日本及美洲出产的白银经海上贸易进入中国。商人的跨海交易与赋税折银的趋势交织，加深了地方市场对外部供给的联系。", "哥伦比亚大学 · 明清中国与世界白银贸易", "https://afe.easia.columbia.edu/tps/1450_cn.htm"),
+        HistoryEvent(China, Economy, "ming", "16世纪后期", "白银流入明代市场", "日本及美洲出产的白银经海上贸易进入中国。商人的跨海交易与赋税折银的趋势交织，加深了地方市场对外部供给的联系。", "哥伦比亚大学 · 明清中国与世界白银贸易", "https://afe.easia.columbia.edu/tps/1450_cn.htm", sortYear = 1580),
         HistoryEvent(Japan, Governance, "edo", "1603年", "德川幕府在江户建立", "德川家康受任征夷大将军，江户成为幕府中枢。大名领地与幕府并存，城镇和交通体系在这一格局中发展。", "大都会艺术博物馆 · 日本1600至1800年", "https://www.metmuseum.org/de/toah/ht/09/eaj.html"),
         HistoryEvent(Japan, Ideas, "edo", "17世纪起", "浮世绘木版把城市娱乐带给买画人", "日本出版者用木版成批印制歌舞伎演员等人气题材。城市观众可以购买和收藏同一图像的不同印本。", "大都会艺术博物馆 · 浮世绘木版画", "https://www.metmuseum.org/essays/woodblock-prints-in-the-ukiyo-e-style"),
         HistoryEvent(Brazil, Society, "colony", "17世纪起", "巴伊亚居民围成圆圈跳桑巴", "巴伊亚雷孔卡沃地区的圆圈桑巴将歌唱、拍手和轮流入圈的舞蹈结合起来。这一传统与非洲裔社群的聚会和节庆相连。", "联合国教科文组织 · 巴伊亚的圆圈桑巴", "https://ich.unesco.org/en/RL/samba-de-roda-of-reconcavo-of-bahia-00101"),

@@ -11,13 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,8 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
@@ -166,8 +158,8 @@ class MainActivity : ComponentActivity() {
                         }
                         HorizontalDivider(color = Outline)
                     }
-                    if ((vm.connecting || vm.reconnecting) && vm.tab != WorkbenchPage.Cloud && !immersiveSearch) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                    if (vm.progress != null && vm.tab != WorkbenchPage.Cloud && vm.tab != WorkbenchPage.Settings && !immersiveSearch) {
+                        ConnectionFeedback(vm, compact = true)
                     }
                     vm.error?.let { message ->
                         Surface(Modifier.fillMaxWidth().padding(horizontal = pagePadding, vertical = 4.dp), color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
@@ -224,41 +216,79 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun workspaceIcon(id: String) = when (id) {
+    "cloud-assistant" -> Icons.Outlined.Forum
+    "cloud-workbench" -> Icons.Outlined.CloudQueue
+    "qiwuli-management" -> Icons.Outlined.Language
+    "study-desk" -> Icons.Outlined.InstallMobile
+    "study-desk-admin" -> Icons.Outlined.School
+    else -> Icons.Outlined.FolderOpen
+}
+
 @Composable private fun ProjectPicker(vm: WorkbenchModel, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
+    var showPaths by rememberSaveable { mutableStateOf(false) }
     val id = vm.projectId
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val menuWidth = (windowWidth - 16.dp).coerceIn(1.dp, 344.dp)
-    val canSwitch = vm.hostOnline && !vm.busy &&
-        (vm.activeProjects.size > 1 || vm.selectedConversationArchived && vm.activeProjects.isNotEmpty())
+    val menuWidth = (windowWidth - 24.dp).coerceIn(1.dp, 448.dp)
+    val canSwitch = vm.serverDataConnected && !vm.busy
+    LaunchedEffect(open, canSwitch) {
+        if (!canSwitch) open = false
+        else if (open) vm.watchProjectDirectory()
+    }
     Box(modifier) {
-        Row(Modifier.testTag("projectPicker").clip(RoundedCornerShape(12.dp)).background(Background)
+        Row(Modifier.testTag("projectPicker").clip(RoundedCornerShape(12.dp)).background(AccentSurface)
             .clickable(enabled = canSwitch, onClickLabel = "切换工作区", role = Role.Button) { open = true }
-            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp), tint = Accent)
+            .heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(workspaceIcon(id), null, Modifier.size(18.dp), tint = Accent)
             Text(vm.projectName(id), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (canSwitch) Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp), tint = Muted)
+                color = Accent, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (canSwitch) Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp), tint = Accent)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false },
+            containerColor = Color.White, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, Outline),
             modifier = Modifier.width(menuWidth).testTag("workspacePickerMenu")) {
-            vm.activeProjects.forEach { project ->
-                val id = project.getString("id")
-                DropdownMenuItem(
-                    text = {
-                        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(project.getString("name"))
-                            project.optString("path").takeIf { it.isNotBlank() }?.let { path ->
-                                Text(path, style = MaterialTheme.typography.bodySmall, color = Muted,
-                                    fontFamily = FontFamily.Monospace)
+            val projects = vm.activeProjects
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("切换工作区", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showPaths = !showPaths }, modifier = Modifier.testTag("workspacePaths")) {
+                    Text(if (showPaths) "隐藏目录" else "显示目录", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            if (vm.directoryRefreshFailed) Text("刷新失败，显示上次读取的列表", color = Amber,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
+            if (projects.isEmpty()) Text("暂无工作区", color = Muted, modifier = Modifier.padding(20.dp))
+            projects.forEach { project ->
+                val itemId = project.getString("id")
+                val selected = itemId == id
+                key(itemId) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp)
+                        .clip(RoundedCornerShape(14.dp)).background(if (selected) AccentSurface else Color.White)
+                        .selectable(selected, enabled = canSwitch, role = Role.RadioButton) {
+                            open = false
+                            vm.selectProject(itemId)
+                        }.testTag("project-$itemId").padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = RoundedCornerShape(10.dp), color = if (selected) Accent else Background) {
+                            Icon(workspaceIcon(itemId), null, Modifier.padding(8.dp).size(20.dp),
+                                tint = if (selected) Color.White else Accent)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(vm.projectName(itemId), color = if (selected) Accent else Ink, fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            vm.projectDescription(itemId)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = Muted,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (showPaths) project.optString("path").takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = Muted, fontFamily = FontFamily.Monospace)
                             }
                         }
-                    },
-                    leadingIcon = { if (id == vm.projectId) Icon(Icons.Outlined.Check, "当前工作区") },
-                    onClick = { open = false; vm.selectProject(id) },
-                    modifier = Modifier.testTag("project-$id")
-                )
+                        if (selected) Icon(Icons.Outlined.Check, "当前工作区", Modifier.size(20.dp), tint = Accent)
+                    }
+                }
             }
         }
     }
@@ -309,8 +339,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-private fun bytes(n: Double): String = if (n >= 1073741824) String.format(Locale.US, "%.1f GB", n / 1073741824) else String.format(Locale.US, "%.0f MB", n / 1048576)
-private fun whenText(ms: Long) = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(ms))
+internal fun bytes(n: Double): String = if (n >= 1073741824) String.format(Locale.US, "%.1f GB", n / 1073741824) else String.format(Locale.US, "%.0f MB", n / 1048576)
+internal fun whenText(ms: Long) = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(ms))
 private fun overviewTime(ms: Long) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date(ms))
 private fun stateText(s: String) = mapOf("idle" to "已完成", "running" to "执行中", "starting" to "准备中", "approval" to "等待确认", "failed" to "失败", "interrupted" to "已中断")[s] ?: s
 
@@ -328,23 +358,32 @@ private fun stateText(s: String) = mapOf("idle" to "已完成", "running" to "�
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Dns, null, Modifier.size(18.dp), tint = Accent)
                 Text(vm.hostName, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                StatusPill(if (vm.hostOnline) "工作台服务可用" else serverConnectionStatus(vm), vm.hostOnline)
+                StatusPill(serverConnectionStatus(vm), vm.serverDataConnected)
             }
             Text("云端工作台", style = MaterialTheme.typography.headlineSmall)
-            Text(WORKBENCH_DOMAIN, color = Muted, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            ActionRow(Modifier.padding(top = 8.dp)) {
-                Button(onClick = { if (!vm.configured) vm.tab = WorkbenchPage.Settings else if (vm.hostOnline) vm.openProject() else vm.connect() },
-                    enabled = !vm.connecting && !vm.reconnecting && !vm.busy &&
-                        (vm.hostOnline || !vm.configured || canRetryServer(vm))) {
-                    Text(when {
-                        vm.connecting -> "正在连接…"
-                        vm.reconnecting -> "正在重连…"
-                        !vm.configured -> "连接服务器"
-                        vm.hostOnline && vm.currentId != null -> "继续上次会话"
-                        vm.hostOnline -> "与 Codex 对话"
-                        vm.connected -> "工作台服务暂不可用"
-                        else -> "重试连接"
-                    }, maxLines = 1)
+            Text(DEFAULT_HOST, color = Muted, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            ConnectionFeedback(vm)
+            ActionRow(Modifier.padding(top = 4.dp)) {
+                if (vm.progress != null) {
+                    if (vm.waitingToRetry) Button(onClick = vm::retryNow, modifier = Modifier.testTag("retryNow")) {
+                        Text("立即重试")
+                    }
+                    if (!vm.connecting) TextButton(onClick = vm::disconnect, enabled = !vm.busy) { Text("暂停自动连接") }
+                } else {
+                    val settings = !vm.configured || vm.connectionBlock != null
+                    Button(onClick = {
+                        if (settings) vm.tab = WorkbenchPage.Settings
+                        else if (vm.serverDataConnected) vm.openProject()
+                        else vm.connect()
+                    }, enabled = !vm.busy && (vm.serverDataConnected || settings || canRetryServer(vm))) {
+                        Text(when {
+                            !vm.configured -> "配置首次连接"
+                            settings -> "检查连接设置"
+                            vm.serverDataConnected && vm.currentId != null -> "继续上次会话"
+                            vm.serverDataConnected -> "与 Codex 对话"
+                            else -> "重新连接"
+                        }, maxLines = 1)
+                    }
                 }
             }
         }
@@ -354,10 +393,6 @@ private fun stateText(s: String) = mapOf("idle" to "已完成", "running" to "�
                 drafts.take(3).forEach { draft -> SavedDraftRow(draft, !vm.busy) { vm.openSavedDraft(draft) } }
                 if (drafts.size > 3) TextButton(onClick = { showAllDrafts = true }) { Text("查看全部 ${drafts.size} 条草稿") }
             }
-        }
-        if (vm.connecting && vm.serverOverview == null) {
-            ConnectingDevice(vm.hostName)
-            return@PageColumn
         }
         val continuations = vm.continuations
         if (continuations.isNotEmpty()) {
@@ -390,6 +425,7 @@ private fun stateText(s: String) = mapOf("idle" to "已完成", "running" to "�
 @Composable private fun ServerOverviewPanel(vm: WorkbenchModel) {
     val sample = vm.serverOverview
     val live = vm.overviewLive
+    var showHistory by remember(live, sample, vm.progress?.kind) { mutableStateOf(false) }
     Panel(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("服务器概览", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -406,29 +442,37 @@ private fun stateText(s: String) = mapOf("idle" to "已完成", "running" to "�
             Text("采集于 ${overviewTime(sample.sampledAt)}", Modifier.testTag("overviewSampleTime"),
                 color = Muted, style = MaterialTheme.typography.bodySmall)
         }
-        if (vm.overviewUnavailable && vm.connected && !vm.reconnecting) {
-            Text("本次采集失败，可手动刷新", color = Amber, style = MaterialTheme.typography.bodySmall)
-        } else if (sample == null && !vm.overviewRefreshing) {
-            Text(if (vm.hostOnline) "等待首次采集" else "连接服务器后采集状态",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
+        if (!live) {
+            Text(when {
+                !vm.serverDataConnected -> "连接并同步后，才能确认当前服务状态和运行指标。"
+                vm.overviewRefreshing -> "正在采集服务状态和运行指标…"
+                vm.overviewUnavailable -> "未取得有效的新数据，稍后自动重试。请检查设备时间或手动刷新。"
+                sample != null -> "上次采集已失效，等待新数据。"
+                else -> "等待首次采集"
+            }, color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (sample != null) TextButton(onClick = { showHistory = !showHistory },
+                modifier = Modifier.testTag("toggleOverviewHistory")) {
+                Text(if (showHistory) "收起历史快照" else "查看历史快照")
+            }
         }
     }
-    if (sample != null) {
+    if (sample != null && (live || showHistory)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= 840.dp) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    CoreServices(sample.services, Modifier.weight(1f))
+                    CoreServices(sample.services, live, Modifier.weight(1f))
                     DashboardMetrics(sample.metrics, live, Modifier.weight(1f))
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    CoreServices(sample.services, Modifier.fillMaxWidth())
+                    CoreServices(sample.services, live, Modifier.fillMaxWidth())
                     DashboardMetrics(sample.metrics, live, Modifier.fillMaxWidth())
                 }
             }
         }
-        RecentOverviewIncidents(sample.incidents, live)
     }
+    MetricHistoryPanel(vm.metricHistory.samples, live, vm.metricHistory.storageError)
+    if (sample != null && (live || showHistory)) RecentOverviewIncidents(sample.incidents, live)
 }
 
 @Composable private fun RecentOverviewIncidents(incidents: List<OverviewIncident>?, live: Boolean) {
@@ -516,29 +560,6 @@ private fun stateText(s: String) = mapOf("idle" to "已完成", "running" to "�
     }
 }
 
-@Composable private fun ConnectingDevice(hostName: String) {
-    val rotation by rememberInfiniteTransition(label = "连接服务器").animateFloat(
-        initialValue = 0f, targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "连接进度"
-    )
-    Box(Modifier.fillMaxSize().padding(24.dp).testTag("deviceConnecting"), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(144.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.fillMaxSize().padding(5.dp)) {
-                    val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                    drawCircle(Outline, style = stroke)
-                    drawArc(Accent, rotation, 105f, useCenter = false, style = stroke)
-                }
-                Surface(Modifier.size(104.dp), color = AccentSurface, shape = RoundedCornerShape(36.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.Dns, null, Modifier.size(42.dp), tint = Accent) }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text("正在连接服务器", style = MaterialTheme.typography.headlineSmall)
-            Text(hostName, style = MaterialTheme.typography.bodyMedium, color = Muted)
-        }
-    }
-}
 
 private data class ServiceDetails(val title: String, val purpose: String, val impact: String)
 
@@ -587,7 +608,7 @@ private val serviceStates = mapOf(
     "refreshing" to "刷新中"
 )
 
-@Composable private fun CoreServices(services: List<OverviewService>, modifier: Modifier) {
+@Composable private fun CoreServices(services: List<OverviewService>, live: Boolean, modifier: Modifier) {
     val ordered = services.sortedWith(compareBy<OverviewService> { it.order }.thenBy {
         when (it.name) {
             "ssh" -> 0
@@ -596,7 +617,7 @@ private val serviceStates = mapOf(
         }
     })
     Panel(modifier) {
-        Text("核心服务", style = MaterialTheme.typography.titleMedium)
+        Text(if (live) "核心服务" else "上次服务状态", style = MaterialTheme.typography.titleMedium)
         ordered.forEachIndexed { index, service ->
             val name = service.name
             val state = service.state
@@ -615,7 +636,8 @@ private val serviceStates = mapOf(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(details?.title ?: name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    StatusPill(serviceStates[state] ?: "状态未知", state == "active")
+                    val status = serviceStates[state] ?: "状态未知"
+                    StatusPill(if (live) status else "当时$status", live && state == "active")
                     if (details != null) {
                         Icon(
                             if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -714,7 +736,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ProjectPicker(vm, Modifier.weight(1f, fill = false).widthIn(max = 176.dp))
+                ProjectPicker(vm, Modifier.widthIn(max = 192.dp))
                 Text(when {
                     vm.currentId == null -> "未发送的草稿"
                     vm.selectedConversationArchived -> "${vm.conversationTitle} · 历史记录"
@@ -756,9 +778,11 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 val inlinePrompts = compactEmpty && maxWidth >= 640.dp
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(LocalPagePadding.current),
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (compactEmpty) Text("今天想完成什么？", style = MaterialTheme.typography.titleMedium,
+                    val intro = vm.projectDescription(vm.projectId)
+                    val heading = if (intro != null) vm.projectName(vm.projectId) else "今天想完成什么？"
+                    if (compactEmpty) Text(heading, style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(bottom = 8.dp))
-                    else EmptyState(Icons.Outlined.Forum, "今天想完成什么？", "查看状态、分析日志，或继续一个开发任务。")
+                    else EmptyState(workspaceIcon(vm.projectId), heading, intro ?: "查看状态、分析日志，或继续一个开发任务。")
                     FlowRow(Modifier.widthIn(max = if (inlinePrompts) 720.dp else 440.dp).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                         maxItemsInEachRow = if (inlinePrompts) 2 else 1) {
@@ -1104,14 +1128,6 @@ private data class MetricValue(val label: String, val value: String, val hint: S
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("返回") } })
 }
 
-private fun serverConnectionStatus(vm: WorkbenchModel): String = when {
-    vm.connecting -> "连接中"
-    vm.reconnecting -> "正在重连"
-    vm.hostOnline -> "已连接"
-    vm.connected -> "已连接，工作台服务异常"
-    !vm.configured -> "尚未连接"
-    else -> "离线"
-}
 
 private fun canRetryServer(vm: WorkbenchModel): Boolean =
     vm.configured && !vm.connected && !vm.connecting && !vm.reconnecting && !vm.busy
@@ -1149,7 +1165,7 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
         showMaintenance = false
         showConnectionHelp(false)
     }
-    val healthy = vm.connected && vm.hostOnline && !vm.reconnecting
+    val healthy = vm.serverDataConnected
     LaunchedEffect(healthy, connectionHelp) {
         if (healthy && connectionHelp) closeHelp()
     }
@@ -1158,14 +1174,16 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
         Panel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f)) { SettingsHeading(Icons.Outlined.Dns, "服务器状态") }
-                StatusPill("状态：$serverStatus", vm.connected)
+                StatusPill("状态：$serverStatus", healthy)
             }
-            Text(WORKBENCH_DOMAIN, color = Muted, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            if (vm.connected && vm.projectsReadAt > 0) Text(
+            Text(DEFAULT_HOST, color = Muted, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            ConnectionFeedback(vm)
+            if (healthy && vm.projectsReadAt > 0) Text(
                 "已读取 ${vm.projects.size} 个工作区 · ${overviewTime(vm.projectsReadAt)}",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
             if (!healthy) ActionRow {
                 if (vm.waitingToRetry) TextButton(onClick = vm::retryNow) { Text("立即重试") }
+                if (vm.reconnecting && canChange) TextButton(onClick = vm::disconnect) { Text("暂停自动连接") }
                 if (retry) {
                     Button(onClick = { vm.connect() }, enabled = !readingKey, modifier = Modifier.testTag("reconnect")) {
                         Text("重试连接")
@@ -1183,10 +1201,7 @@ private fun canRetryServer(vm: WorkbenchModel): Boolean =
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("状态：$serverStatus")
-                if (vm.connecting || vm.reconnecting || vm.connected) Text("当前阶段：${vm.connectionStage.label}")
-                vm.connectionFailure?.let {
-                    Text("最近失败（${whenText(vm.connectionFailureAt)}）：$it", color = Amber)
-                }
+                ConnectionFeedback(vm)
                 if (showImport) {
                     Text("请使用管理员提供的工作台专用私钥。")
                     OutlinedButton(onClick = { importKey.launch(arrayOf("*/*")) }, enabled = canMaintain,

@@ -150,7 +150,7 @@ private class NewsGatewayFixture : Closeable {
         val feed = """{"sources":[],"unavailable":[],"matchedCount":1,
             "articles":[{"title":"Published article","publisher":"Fixture","sourceId":"fixture","language":"en"}]}"""
         val (status, body) = when (path) {
-            "/v1/projects" -> "200 OK" to "{}"
+            "/v1/projects" -> "200 OK" to """{"projects":[]}"""
             "/v1/server-data/news?q=slow" -> {
                 Thread.sleep(8_800)
                 "200 OK" to feed

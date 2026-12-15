@@ -9,7 +9,6 @@
 | 云端开发 | [APP 工作区、构建与部署](AGENTS.md) |
 | Android 客户端 | [使用、构建与发布](android/README.md) |
 | Node.js 网关 | [本地测试、工作区配置与部署](android/server/README.md) |
-| 栖物里网站 | [站点开发与发布](site/README.md) |
 | 开发记录 | [版本日志](android/CHANGELOG.md) · [路线图](android/ROADMAP.md) |
 
 ## GitHub Actions
@@ -20,4 +19,10 @@ Android APP 的「会话 → 任务」通过现有 SSH 选择分支或提交并�
 
 公开仓库用于源码阅读和构建验证。正式应用仍通过私有更新源分发。SSH 私钥、正式签名材料、运行数据和正式发布包保存在受控目录。
 
-[栖物里](https://qiwuli.com/)
+<!-- workbench:workspace -->
+## 工作区信息
+
+- 名称：云端工作台
+- 介绍：维护 Android 客户端、SSH 网关以及构建与发布工具。
+- 技能提示词：先读 AGENTS.md，核对 Git 状态、网关和 Android 入口。按变更运行相关测试，并区分本机安装与正式发布。
+<!-- /workbench:workspace -->

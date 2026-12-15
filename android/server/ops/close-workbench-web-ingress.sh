@@ -51,7 +51,7 @@ probe() {
 }
 for attempt in {1..5}; do
     if probe; then
-        printf '工作台 HTTP 和 TLS 入口已关闭；栖物里 HTTPS 验证通过。\n'
+        printf '工作台 HTTP 和 TLS 入口已关闭，栖物里 HTTPS 验证通过。\n'
         exit 0
     fi
     sleep 1

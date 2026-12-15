@@ -411,7 +411,7 @@ class BrowserAcceptanceTest {
         compose.waitUntil(30000) {
             activity.runOnUiThread {
                 web(activity.window.decorView)?.evaluateJavascript(
-                    "Boolean(document.querySelector('#app')?.innerText?.trim())"
+                    "Boolean(document.querySelector('main')?.innerText?.trim())"
                 ) { homeRendered.set(it == "true") }
             }
             homeRendered.get()
@@ -532,12 +532,13 @@ class BrowserAcceptanceTest {
             refreshed.get() == "200"
         }
     }
-    @Test fun qiwuliLoadsDirectlyWithWorkbenchDisconnected() {
+    @Test fun portalLoadsDirectlyWithWorkbenchDisconnected() {
         activity.runOnUiThread { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         val model = androidx.lifecycle.ViewModelProvider(activity)[WorkbenchModel::class.java]
-        val wasConnected = compose.runOnIdle { model.connected }
+        val prefs = activity.getSharedPreferences("ui", 0)
+        val auto = prefs.all["reconnectAutomatically"] as? Boolean
         val rendered = AtomicReference(false)
-        fun openQiwuli() {
+        fun openPortal() {
             rendered.set(false)
             val url = "https://qiwuli.com/?workbench=${System.nanoTime()}"
             compose.onNodeWithTag("browserAddress").performTextReplacement(url)
@@ -545,21 +546,26 @@ class BrowserAcceptanceTest {
             compose.waitUntil(30000) {
                 activity.runOnUiThread {
                     web(activity.window.decorView)?.evaluateJavascript(
-                        "location.href === '$url' && !!document.querySelector('#app')?.innerText.includes('栖物里')"
+                        "location.href === '$url' && !!document.querySelector('main h1') && !!document.querySelector('a[href=\"/resources/\"]')"
                     ) { rendered.set(it == "true") }
                 }
                 rendered.get()
             }
         }
         try {
-            compose.runOnIdle { model.disconnect() }
+            compose.waitUntil(45_000) { !model.connecting && !model.busy }
+            compose.runOnIdle {
+                model.disconnect()
+                check(!model.connected && !model.connecting)
+            }
             compose.openWorkbenchTab("浏览")
-            openQiwuli()
+            openPortal()
             compose.onNodeWithTag("browserModeIndicator").assertDoesNotExist()
         } finally {
-            compose.runOnIdle {
-                if (wasConnected && !model.connected && !model.connecting) model.connect()
-            }
+            // The activity is torn down immediately, so an asynchronous connect() cannot restore this setting.
+            val edit = prefs.edit()
+            if (auto == null) edit.remove("reconnectAutomatically") else edit.putBoolean("reconnectAutomatically", auto)
+            check(edit.commit())
         }
     }
 

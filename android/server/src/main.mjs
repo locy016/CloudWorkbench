@@ -3,6 +3,7 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Codex } from './codex.mjs';
 import { Store } from './store.mjs';
+import { discoverWorkspaces } from './workspaces.mjs';
 import { Gateway } from './gateway.mjs';
 import { Releases } from './releases.mjs';
 import { Events } from './events.mjs';
@@ -17,10 +18,7 @@ const data = process.env.DATA_DIR || '/home/xux/.local/share/cloud-workbench';
 mkdirSync(data, { recursive: true, mode: 0o700 });
 const token = readFileSync(process.env.TOKEN_FILE || data + '/access.token', 'utf8').trim();
 if (token.length < 32) throw new Error('Access token must contain at least 32 characters');
-let projects;
-try { projects = JSON.parse(readFileSync(data + "/projects.json", "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
-const cwd = process.env.WORKSPACE_DIR || projects?.find(project => !project.archived)?.path || '/home/xux/projects/server-ops';
-mkdirSync(cwd, { recursive: true });
+const cwd = process.env.PROJECTS_ROOT || '/home/xux/projects';
 let sharedWritableRoots = [];
 try {
   sharedWritableRoots = JSON.parse(readFileSync(data + '/codex-writable-roots.json', 'utf8'));
@@ -51,7 +49,7 @@ const builds = buildRequests({ store, status: readBuildStatus, readToken });
 const releaseApproval = process.env.APP_UPDATES_DIR ? releaseApprovals({ receipts: '/var/lib/cloud-workbench-release/receipts',
   input: '/var/spool/cloud-workbench-release/device-input' }) : undefined;
 const gateway = new Gateway({ codex: new Codex(), store, readBuildStatus, builds, releaseApproval,
-  token, cwd, events, sshMobile, projects, sharedWritableRoots, codexAccess, newsSources,
+  token, cwd, events, sshMobile, loadProjects: () => discoverWorkspaces(cwd), sharedWritableRoots, codexAccess, newsSources,
   translateNews: newsTranslation({ runtime: translations }) });
 gateway.extension = new Releases(data, process.env.APP_UPDATES_DIR);
 gateway.draining = () => access(data + '/transport-maintenance').then(() => true, () => false);

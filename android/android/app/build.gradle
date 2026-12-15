@@ -10,12 +10,14 @@ android {
         applicationId 'cn.xux.cloudworkbench'
         minSdk 26
         targetSdk 35
-        versionCode = 105
-        versionName = '0.4.92'
+        versionCode = 111
+        versionName = '0.4.98'
+        manifestPlaceholders = [workbenchLabel: '云端工作台']
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     if (providers.gradleProperty('usbAcceptance').isPresent()) {
         buildTypes.debug.applicationIdSuffix = '.acceptance'
+        buildTypes.debug.manifestPlaceholders = [workbenchLabel: '云端工作台 · 验收']
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = '17' }

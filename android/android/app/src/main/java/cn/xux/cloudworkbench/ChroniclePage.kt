@@ -49,7 +49,9 @@ import androidx.compose.ui.unit.sp
     var sliceStart by rememberSaveable { mutableIntStateOf(0) }
     val slice = postwarPeriods.find { isPostwar && it.start == sliceStart }
     val groups = historyEras.mapIndexedNotNull { index, period ->
-        val matching = period.events.filter {
+        val records = if (regional && region == HistoryRegion.China && !modernOnly)
+            period.events + chinaReadingsByEra[index].orEmpty() else period.events
+        val matching = records.filter {
             (if (regional) it.region == region else index == eraIndex) && (lens == null || it.lens == lens) &&
                 (slice == null || slice.contains(it)) && (!regional || !modernOnly || it.inModernRegionalHistory())
         }
@@ -349,7 +351,13 @@ internal fun HistoryEvent.inModernRegionalHistory(): Boolean {
 @Composable private fun RegionalTimeline(region: HistoryRegion, events: List<HistoryEvent>, lens: HistoryLens?, modernOnly: Boolean,
     wide: Boolean, open: (HistoryEvent) -> Unit) {
     val periods = regionalChronologies.getValue(region)
-    val matches = periods.associateWith { period -> events.filter { period.id in it.localPeriodIds } }
+    val matches = remember(periods, events) {
+        periods.associateWith { period ->
+            val entries = events.filter { period.id in it.localPeriodIds }
+            if (region == HistoryRegion.China) entries.sortedBy { it.sortYear ?: it.date.take(4).toIntOrNull() ?: 0 }
+            else entries
+        }
+    }
     val available = if (lens == null && !modernOnly) periods else periods.filter { matches.getValue(it).isNotEmpty() }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -366,11 +374,18 @@ internal fun HistoryEvent.inModernRegionalHistory(): Boolean {
     }
     if (picking) HistoryDialog(unit, { picking = false }) {
         if (region == HistoryRegion.America) ReadingLink("总统任期年表 · 弗吉尼亚大学米勒中心", "https://millercenter.org/president")
-        if (region == HistoryRegion.China) ReadingLink("古代王朝对照年表 · 大都会艺术博物馆", "https://resources.metmuseum.org/resources/metpublications/pdf/The_Arts_of_Korea_A_Resource_for_Educators.pdf")
+        if (region == HistoryRegion.China) ReadingLink("古代中国分期与文物 · 中国国家博物馆", "https://www.chnmuseum.cn/portals/0/web/zt/gudai/default.html")
         var query by rememberSaveable { mutableStateOf("") }
         if (available.size > 12) OutlinedTextField(query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            label = { Text("按名称或年代查找") }, singleLine = true)
-        val results = available.filter { it.name.contains(query.trim()) || it.dates.contains(query.trim()) }
+            label = { Text(if (region == HistoryRegion.China) "按朝代、史事或年代查找" else "按名称或年代查找") }, singleLine = true)
+        val term = query.trim()
+        val group = if (region == HistoryRegion.China) chinaPeriodGroups[term].orEmpty() else emptySet()
+        fun matchingRecord(period: RegionalPeriod) = matches.getValue(period).firstOrNull {
+            region == HistoryRegion.China && term.isNotEmpty() && (term in it.title || term in it.date)
+        }
+        val results = available.filter { it.id in group || term in it.name || term in it.dates || matchingRecord(it) != null ||
+            (region == HistoryRegion.China && term in it.summary) }
+            .sortedBy { if (it.id in group || term in it.name || term in it.dates) 0 else 1 }
         if (results.isEmpty()) Text("没有匹配的分期", color = Muted)
         results.forEach { period ->
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { selected = period.id; picking = false }
@@ -378,6 +393,10 @@ internal fun HistoryEvent.inModernRegionalHistory(): Boolean {
                 Column(Modifier.weight(1f)) {
                     Text(period.dates, color = Muted, style = MaterialTheme.typography.bodySmall)
                     Text(period.name, color = Ink, style = MaterialTheme.typography.titleMedium)
+                    if (period.id !in group && term !in period.name && term !in period.dates) {
+                        Text(matchingRecord(period)?.title ?: period.summary, color = Muted,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 if (current == period) Icon(Icons.Outlined.Check, "已选", tint = Accent)
             }

@@ -236,7 +236,12 @@ class ChronicleAcceptanceTest {
 
     @Test fun regionalPeriodizationAndMergedSelectors() {
         assertTrue(regionalChronologies.keys == HistoryRegion.entries.toSet())
-        historyEras.flatMap { it.events }.forEach { e ->
+        val chinaIds = earlyChinaPeriods.map { it.id }.toSet()
+        assertTrue(chinaIds.size == earlyChinaPeriods.size)
+        assertTrue(chinaPeriodGroups.values.all { chinaIds.containsAll(it) })
+        assertTrue(chinaIds == chinaRegionalReadings.flatMap { it.localPeriodIds }.toSet())
+        assertTrue(chinaRegionalReadings.all { it.sortYear != null && it.url.startsWith("https://") && it.reading.isNotBlank() })
+        (historyEras.flatMap { it.events } + chinaRegionalReadings).forEach { e ->
             assertTrue(e.localPeriodIds.all { id -> regionalChronologies.getValue(e.region).count { it.id == id } == 1 })
         }
         assertTrue(americanPeriods.count { it.id.matches(Regex("p[0-9]+")) } == 47)

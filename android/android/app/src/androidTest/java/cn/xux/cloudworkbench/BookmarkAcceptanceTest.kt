@@ -1,7 +1,10 @@
 package cn.xux.cloudworkbench
 
+import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -11,24 +14,51 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class BookmarkAcceptanceTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun upgradeReplacesRetiredHomeAndRemovesOldPages() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("bookmark-upgrade", 0)
+        prefs.edit().clear().putString("browserBookmarks", """
+            [{"id":"qiwuli","title":"栖物里","url":"https://qiwuli.com/","shortcut":true},
+             {"id":"old","title":"旧文章","url":"https://www.qiwuli.com/journal/sample"},
+             {"id":"keep","title":"资料","url":"https://example.org/journal/sample"}]
+        """.trimIndent()).commit()
+        try {
+            repeat(2) {
+                val bookmarks = BrowserBookmarks(prefs)
+                assertEquals(2, bookmarks.entries.size)
+                assertEquals("栖物里", bookmarks.forUrl("https://qiwuli.com/")?.title)
+                assertNotNull(bookmarks.find("keep"))
+                assertNull(bookmarks.find("old"))
+            }
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
 
     @Test fun existingBookmarksAndFoldersCanBeManagedAndRestored() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("bookmark-acceptance", 0)
         prefs.edit().clear().putString("browserBookmarks", """
-            [{"id":"original","title":"栖物里","url":"https://qiwuli.com/","shortcut":true},
+            [{"id":"original","title":"示例资料","url":"https://docs.example.org/","shortcut":true},
             {"id":"example","title":"Example","url":"https://example.com/","shortcut":false}]
         """.trimIndent()).commit()
         val bookmarks = BrowserBookmarks(prefs)
         var opened: String? = null
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val activity = instrument.startActivitySync(
+            Intent(context, ComponentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as ComponentActivity
         try {
-            compose.setContent {
-                WorkbenchTheme {
-                    BrowserBookmarkManager(bookmarks, onOpen = { opened = it.url; true }, onClose = {})
+            compose.runOnUiThread {
+                activity.setContent {
+                    WorkbenchTheme {
+                        BrowserBookmarkManager(bookmarks, onOpen = { opened = it.url; true }, onClose = {})
+                    }
                 }
             }
-            compose.onNodeWithText("栖物里").assertIsDisplayed()
+            compose.onNodeWithText("示例资料").assertIsDisplayed()
             compose.onNodeWithContentDescription("新建文件夹").performClick()
             compose.onNodeWithTag("bookmarkFolderName").performTextReplacement("资料")
             compose.onNodeWithText("保存").performClick()
@@ -74,6 +104,8 @@ class BookmarkAcceptanceTest {
                 assertNotNull(bookmarks.find("original"))
             }
         } finally {
+            compose.runOnUiThread { activity.finish() }
+            instrument.waitForIdleSync()
             prefs.edit().clear().commit()
         }
     }

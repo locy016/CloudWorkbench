@@ -6,7 +6,7 @@ APP 中选择「云端工作台」工作区再开发本项目。生产开发副�
 
 - Android 界面和 SSH 客户端在 `android/android/app`。Windows 开发使用本机 Android SDK 和 Gradle 生成 APK，命令见 [Android 构建说明](android/README.md)。
 - 网关源码和测试在 `android/server`。使用 Node.js 22.13+，在该目录运行 `npm ci --ignore-scripts` 和 `npm test`。Linux 上的发布服务测试使用 `python3 android/server/test/release_service_test.py`。
-- 网站源码在 `site`。当前项目的网关、APP 和签名服务由各自的部署入口处理，见 [网关](android/server/README.md) 和 [正式发布](android/server/ops/release-service/README.md)。
+- 当前项目的网关、APP 和签名服务由各自的部署入口处理，见 [网关](android/server/README.md) 和 [正式发布](android/server/ops/release-service/README.md)。
 
 ## 服务端开发与发布
 

@@ -219,7 +219,7 @@ class ReconnectionTest {
 
     @Test
     fun overviewRefreshShowsNewTimeAndKeepsLastSampleAndIncidentsWhenDisconnected() {
-        val captured = 1_750_000_000_000L
+        val captured = System.currentTimeMillis() - 20_000L
         onMain {
             gateway.overviewSample = gateway.overview(captured)
             recreateModel()
@@ -236,10 +236,13 @@ class ReconnectionTest {
             assertTrue(serviceY("chrony") < serviceY("ssh"))
             compose.onNodeWithTag("overviewIncidents").performScrollTo().assertExists()
             val refresh = compose.onNodeWithTag("overviewRefresh")
-            onMain { gateway.overviewSample = gateway.overview(captured + 20_000L) }
+            val automatic = onMain {
+                gateway.overviewSample = gateway.overview(captured + 20_000L)
+                gateway.manualMetricsRequests
+            }
             refresh.performScrollTo().performClick()
             await { model.serverOverview?.sampledAt == captured + 20_000L && model.overviewLive }
-            onMain { assertEquals(1, gateway.manualMetricsRequests) }
+            onMain { assertEquals(automatic + 1, gateway.manualMetricsRequests) }
             val updated = time.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
             assertTrue(updated != initial)
             onMain { gateway.metrics = CompletableDeferred<JSONObject>().also { it.completeExceptionally(GatewayException(503, "Metrics failed")) } }
@@ -247,6 +250,12 @@ class ReconnectionTest {
             await { model.overviewUnavailable && !model.overviewRefreshing }
             compose.onNodeWithTag("overviewStale").assertTextEquals("上次采集状态")
             time.assertTextEquals(updated)
+            compose.onNodeWithTag("service-ssh").assertDoesNotExist()
+            compose.onNodeWithText("运行指标").assertDoesNotExist()
+            compose.onNodeWithTag("toggleOverviewHistory").performScrollTo().performClick()
+            compose.onNodeWithText("当时运行中").assertExists()
+            compose.onNodeWithText("上次运行指标").assertExists()
+            compose.onNodeWithText("运行中").assertDoesNotExist()
             onMain {
                 model.disconnect()
                 recreateModel()
@@ -259,6 +268,151 @@ class ReconnectionTest {
                 assertFalse(model.overviewLive)
                 assertEquals("tuned", model.serverOverview?.incidents?.single()?.service?.name)
             }
+        } finally {
+            onMain { activity.finish() }
+            instrument.waitForIdleSync()
+        }
+    }
+
+    @Test
+    fun firstStartupAndReconnectUseDifferentLabelsAndWaitForEvents() {
+        val gate = CompletableDeferred<Unit>()
+        onMain {
+            prefs.edit().remove("workbench-synced").remove("last-server-overview").commit()
+            gateway.eventsGate = gate
+            gateway.overviewSample = gateway.overview(System.currentTimeMillis())
+            recreateModel()
+            assertEquals("首次连接", serverConnectionStatus(model))
+            assertEquals(ConnectionStage.Events, model.progress?.stage)
+            assertTrue(model.connected)
+            assertFalse(model.serverDataConnected)
+            assertFalse(model.canRefreshOverview)
+            assertFalse(model.overviewLive)
+        }
+        gate.complete(Unit)
+        await { model.overviewLive }
+        val restore = CompletableDeferred<Unit>()
+        onMain {
+            assertEquals(ConnectionKind.First, model.lastConnection?.kind)
+            gateway.eventsGate = restore
+            recreateModel()
+            assertEquals("启动连接", serverConnectionStatus(model))
+            assertTrue(model.serverOverview != null)
+            assertFalse(model.overviewLive)
+        }
+        onMain { gateway.overviewSample = gateway.overview(System.currentTimeMillis() + 1) }
+        restore.complete(Unit)
+        await { model.overviewLive }
+        val recover = CompletableDeferred<Unit>()
+        onMain {
+            assertEquals(ConnectionKind.Startup, model.lastConnection?.kind)
+            gateway.eventsGate = recover
+            model.defaultNetworkChanged(101)
+            model.defaultNetworkChanged(null)
+            assertEquals("等待网络", serverConnectionStatus(model))
+            assertFalse(model.overviewLive)
+            model.defaultNetworkChanged(102)
+            assertEquals("重新连接", serverConnectionStatus(model))
+            assertFalse(model.overviewLive)
+            assertFalse(model.hostOnline)
+        }
+        onMain { gateway.overviewSample = gateway.overview(System.currentTimeMillis() + 2) }
+        recover.complete(Unit)
+        await { model.overviewLive && model.progress == null }
+        onMain { assertEquals(ConnectionKind.Reconnect, model.lastConnection?.kind) }
+    }
+
+    @Test
+    fun failedSyncKeepsTheLastSampleHistoricalUntilBothRecover() {
+        onMain {
+            gateway.overviewSample = gateway.overview(System.currentTimeMillis())
+            model.refreshOverviewNow()
+        }
+        await { model.overviewLive }
+        onMain { gateway.businessFailure = GatewayException(503, "fixture") }
+        await { model.waitingToRetry }
+        val sample = CompletableDeferred<JSONObject>()
+        onMain {
+            assertEquals("恢复同步", serverConnectionStatus(model))
+            assertEquals(ConnectionStage.Sync, model.progress?.stage)
+            assertTrue(model.progress!!.retryAt!! > 0L)
+            assertFalse(model.overviewLive)
+            assertFalse(model.canRefreshOverview)
+            assertTrue(model.connected)
+            gateway.metrics = sample
+            gateway.businessFailure = null
+            model.retryNow()
+        }
+        await { model.serverDataConnected && model.overviewRefreshing }
+        onMain { assertFalse(model.overviewLive) }
+        sample.complete(gateway.overview(System.currentTimeMillis()))
+        await { model.overviewLive }
+    }
+
+    @Test
+    fun rejectsExpiredFutureAndImpossibleMetricsWithoutLosingGoodCache() {
+        val now = System.currentTimeMillis()
+        val valid = gateway.overview(now)
+        onMain {
+            gateway.overviewSample = valid
+            model.refreshOverviewNow()
+        }
+        await { model.overviewLive }
+        for (bad in listOf(gateway.overview(now), gateway.overview(now - 1), gateway.overview(now - OVERVIEW_MAX_AGE_MS), gateway.overview(now + 120_000L),
+            gateway.overview(now + 1).apply { getJSONObject("memory").put("total", 0) },
+            gateway.overview(now + 2).apply { getJSONObject("disk").put("available", -2) },
+            gateway.overview(now + 3).apply { getJSONArray("load").put(0, "Infinity") },
+            gateway.overview(now + 4).apply { getJSONObject("swap").put("used", "Infinity") })) {
+            onMain {
+                gateway.overviewSample = bad
+                model.refreshOverviewNow()
+                assertTrue(model.overviewUnavailable)
+                assertTrue(model.hostOnline)
+                assertEquals(now, model.serverOverview!!.sampledAt)
+                assertFalse(model.overviewLive)
+                assertEquals(listOf(now), model.metricHistory.samples.map { it.time })
+            }
+        }
+    }
+
+    @Test
+    fun sampleExpiresEvenWhenHomeIsNotVisible() {
+        onMain {
+            model.tab = WorkbenchPage.Settings
+            gateway.overviewSample = gateway.overview(System.currentTimeMillis() - OVERVIEW_MAX_AGE_MS + 2_000L)
+            model.refreshOverviewNow()
+            assertTrue(model.overviewLive)
+        }
+        await { !model.overviewLive }
+        onMain { assertTrue(model.hostOnline && model.canRefreshOverview) }
+    }
+
+    @Test
+    fun startupFailureShowsRetryDetailsOnHomeWithoutClaimingCachedServicesAreActive() {
+        onMain {
+            prefs.edit().putString("last-server-overview", gateway.overview(System.currentTimeMillis()).toString()).commit()
+            gateway.available = false
+            recreateModel()
+        }
+        await { model.waitingToRetry && (model.progress?.attempt ?: 0) >= 3 }
+        val activity = instrument.startActivitySync(Intent(app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try {
+            onMain { activity.setContent { WorkbenchTheme { Workbench(model) } } }
+            compose.onNodeWithTag("connectionStage").assertTextEquals("等待重试")
+            compose.onNodeWithTag("connectionTiming").assertTextContains("秒后重试", substring = true)
+            compose.onNodeWithTag("connectionFailure").assertTextContains("连接 SSH · 连接被拒绝", substring = true)
+            if (InstrumentationRegistry.getArguments().getString("review") == "true") captureReviewScreen("connection-retry")
+            compose.onNodeWithTag("service-ssh").assertDoesNotExist()
+            compose.onNodeWithText("运行指标").assertDoesNotExist()
+            onMain {
+                gateway.overviewSample = gateway.overview(System.currentTimeMillis())
+                gateway.available = true
+            }
+            compose.onNodeWithTag("retryNow").performClick()
+            await { model.overviewLive }
+            compose.onNodeWithTag("connectionProgress").assertDoesNotExist()
+            compose.onNodeWithTag("service-ssh").assertExists()
         } finally {
             onMain { activity.finish() }
             instrument.waitForIdleSync()
@@ -572,6 +726,7 @@ class ReconnectionTest {
         var rejectCursor = false
         var overviewApprovals = JSONArray()
         var businessFailure: Exception? = null
+        var eventsGate: CompletableDeferred<Unit>? = null
         var metrics: CompletableDeferred<JSONObject>? = null
         var metricsRequests = 0
         var manualMetricsRequests = 0
@@ -594,7 +749,7 @@ class ReconnectionTest {
 
             override fun disconnect() { connected = false }
 
-            override fun changes() = super<WorkbenchConnection>.changes().onStart { streams++ }
+            override fun changes() = super<WorkbenchConnection>.changes().onStart { streams++; eventsGate?.await() }
 
             override suspend fun request(path: String, body: JSONObject?, delete: Boolean): JSONObject {
                 if (!available || !connected) throw IOException("模拟网络中断")
