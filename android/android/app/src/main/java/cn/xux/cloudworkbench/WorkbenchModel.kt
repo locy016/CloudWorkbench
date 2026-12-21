@@ -1036,6 +1036,9 @@ class WorkbenchModel internal constructor(
         }, refresh = item.approvalId != null)
     }
     private suspend fun request(path: String, body: JSONObject? = null) = connection.request(path, body)
+    internal suspend fun conversationImage(threadId: String, messageId: String, link: String) =
+        connection.conversationImage(threadId, messageId, link)
+
     suspend fun browserImage(url: String, cookie: String, agent: String): ByteArray {
         check(browserReady) { browserStatus }
         return downloadDirectBrowserImage(url, cookie, agent)

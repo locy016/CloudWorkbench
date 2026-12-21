@@ -38,7 +38,7 @@ private enum class OperationFilter(val title: String) {
 
     fun matches(kind: TransferKind): Boolean = this == All || this == when (kind) {
         TransferKind.Create, TransferKind.Conversation, TransferKind.History, TransferKind.Send -> Sessions
-        TransferKind.Upload, TransferKind.Image -> Files
+        TransferKind.Upload, TransferKind.Image, TransferKind.ConversationImage -> Files
         else -> Management
     }
 }

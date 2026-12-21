@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Gateway } from '../src/gateway.mjs';
@@ -100,6 +100,64 @@ test('authentication, origin and unknown thread are rejected', async t => {
   assert.equal((await call('/v1/threads', undefined, { Authorization: 'Bearer wrong' })).status, 401);
   assert.equal((await call('/v1/threads', undefined, { Origin: 'https://evil.test' })).status, 403);
   assert.equal((await call('/v1/threads/not-ours')).status, 404);
+});
+test('only a completed assistant reply can serve a local image within its workspace or Codex thread', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'workbench-images-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspace = join(root, 'assistant');
+  const generatedImagesRoot = join(root, '.codex', 'generated_images');
+  const codexId = '01a28b66-fa6d-7c83-9c85-a13d9f970001';
+  const otherId = '01a28b66-fa6d-7c83-9c85-a13d9f970002';
+  const generated = join(generatedImagesRoot, codexId, 'generated.png');
+  const otherImage = join(generatedImagesRoot, otherId, 'other.png');
+  const outside = join(root, 'outside.png');
+  const avatar = join(workspace, '我的 头像.png');
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64');
+  await Promise.all([workspace, join(workspace, '.git'), join(generatedImagesRoot, codexId), join(generatedImagesRoot, otherId)]
+    .map(path => mkdir(path, { recursive: true })));
+  await Promise.all([avatar, generated, otherImage, outside, join(workspace, '.git', 'hidden.png')].map(path => writeFile(path, bytes)));
+  await writeFile(join(workspace, 'bad.png'), 'image extension only');
+  await Promise.all([
+    symlink(outside, join(workspace, 'symlink.png')),
+    symlink(root, join(workspace, 'redirect')),
+    link(outside, join(workspace, 'hardlink.png')),
+  ]);
+
+  const ssh = 'SSH test';
+  const { g, store } = await fixture(t, {
+    cwd: workspace, generatedImagesRoot,
+    sshMobile: req => req.headers.authorization === ssh ? 'test-device' : null,
+  });
+  store.create('chat', '头像');
+  store.remote('chat', codexId);
+  store.create('other', '另一会话');
+  const relative = './' + encodeURIComponent('我的 头像.png');
+  store.message('chat', 'reply', 'assistant', [
+    `[头像](<${avatar}>)`, `[相对路径](${relative})`, `![生成图](sandbox:${generated})`,
+    ...[outside, otherImage, 'symlink.png', 'redirect/outside.png', 'hardlink.png', '.git/hidden.png',
+      '%2e%2e/outside.png', 'bad.png', 'missing.png', 'https://example.test/image.png'].map(path => `[图片](${path})`),
+  ].join('\n'));
+  store.message('chat', 'user', 'user', `[图](${relative})`);
+  store.message('chat', 'pending', 'assistant', `[图](${relative})`, 'running');
+  const get = (path, { thread = 'chat', message = 'reply', authorization = ssh } = {}) =>
+    fetch(`http://127.0.0.1:${g.http.address().port}/v1/threads/${thread}/image?` +
+      new URLSearchParams({ messageId: message, link: path }), { headers: { Authorization: authorization } });
+  for (const path of [avatar, relative, 'sandbox:' + generated]) {
+    const response = await get(path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  }
+  assert.equal((await get(relative, { authorization: 'Bearer ' + g.token })).status, 401);
+  assert.equal((await get(relative, { thread: 'other' })).status, 404);
+  assert.equal((await get(relative, { message: 'user' })).status, 404);
+  assert.equal((await get(relative, { message: 'pending' })).status, 404);
+  for (const path of [outside, otherImage, 'symlink.png', 'redirect/outside.png', 'hardlink.png', '.git/hidden.png',
+    '%2e%2e/outside.png', 'missing.png', 'https://example.test/image.png', '我的 头像.png']) {
+    assert.equal((await get(path)).status, 404, path);
+  }
+  assert.equal((await get('bad.png')).status, 415);
 });
 test('GitHub build results are read-only and restricted to an authorized SSH session', async t => {
   const result = { runs: [], fetchedAt: 1700000000000, stale: false };
@@ -439,6 +497,10 @@ test('restart distinguishes preparation from dispatch and reconciles the persist
   const first = new Store(path);
   try {
     first.create('local-thread', 'Test');
+    first.create('unfinished', 'Interrupted command');
+    first.state('unfinished', 'running');
+    first.message('unfinished', 'cmd', 'command', 'checking', 'running');
+    first.message('unfinished', 'done', 'command', 'done', 'completed');
     first.remote('local-thread', 'remote-thread');
     first.beginRequest('prepared-request', 'local-thread', 'initial-hash');
     first.beginRequest('dispatched-request', 'local-thread', 'another-hash');
@@ -447,6 +509,8 @@ test('restart distinguishes preparation from dispatch and reconciles the persist
     first.close();
   }
   const store = new Store(path);
+  assert.equal(store.thread('unfinished').status, 'interrupted');
+  assert.deepEqual(store.messages('unfinished').map(m => m.status), ['interrupted', 'completed']);
   const { call, codex } = await fixture(t, { store });
   // Node runs after hooks in registration order. Close the gateway's SQLite handle before unlinking its files.
   t.after(() => rm(dir, { recursive: true, force: true }));

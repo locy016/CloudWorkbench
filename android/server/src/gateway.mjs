@@ -11,6 +11,7 @@ import { readCitation, readPage } from './news-reader.mjs';
 import { codexModels } from './models.mjs';
 import { buildStatus, isId, requestPattern } from './build-status.mjs';
 import { releaseRunId } from './release-approvals.mjs';
+import { conversationImage } from './conversation-images.mjs';
 import { createServer } from 'node:http';
 import { timingSafeEqual, randomUUID, createHash, createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -20,7 +21,7 @@ import os from 'node:os';
 import { isAbsolute, join } from 'node:path';
 const exec = promisify(execFile);
 const MAX_BODY = 192 * 1024;
-export const instructions = `你是用户的私人开发助手。使用中文。当前 cwd 是用户选定的项目。维护 SSH、工作台业务和开发环境。不要读取或输出登录令牌、私钥或密码。用户仅要求检查时只读。涉及系统配置、卸载、删除或部署需明确用户授权。保持服务器为开发与运维工作站。设备可能断线，正常继续已获准任务，不能把断线当作用户同意。`;
+export const instructions = `你是用户的私人开发助手。使用中文。当前 cwd 是用户选定的项目。维护 SSH、工作台业务和开发环境。不要读取或输出登录令牌、私钥或密码。用户仅要求检查时只读。涉及系统配置、卸载、删除或部署需明确用户授权。服务器禁止本机执行 Android、Gradle、Kotlin 构建和安装临时工具链，Android 编译与 Lint 统一通过 GitHub Actions 完成。设备可能断线，正常继续已获准任务，不能把断线当作用户同意。`;
 
 const textInput = text => [{ type: 'text', text, text_elements: [] }];
 const active = status => ['starting', 'running', 'approval'].includes(status);
@@ -35,7 +36,8 @@ export class Gateway {
   receiptChecks = new Map();
   constructor({ codex, store, token, cwd, events, sshMobile, readExchangeRates = exchangeRates(), readBuildStatus = buildStatus(),
     newsSources = newsSourceCatalog(), translateNews, builds, releaseApproval,
-    loadProjects, projects = [{ id: 'default', name: '默认项目', path: cwd }], sharedWritableRoots = [], codexAccess = 'workspace-write' }) {
+    loadProjects, projects = [{ id: 'default', name: '默认项目', path: cwd }], sharedWritableRoots = [], codexAccess = 'workspace-write',
+    generatedImagesRoot = join(process.env.CODEX_HOME || join(os.homedir(), '.codex'), 'generated_images') }) {
     if (!['workspace-write', 'danger-full-access'].includes(codexAccess)) {
       throw new Error('Invalid Codex access mode');
     }
@@ -43,6 +45,7 @@ export class Gateway {
       throw new Error('Codex shared writable roots must be absolute paths');
     }
     Object.assign(this, { codex, store, token, cwd, events, sshMobile, loadProjects, projects, sharedWritableRoots, codexAccess });
+    this.generatedImagesRoot = generatedImagesRoot;
     if (loadProjects) this.projects = loadProjects();
     this.listModels = codexModels(codex);
     this.readExchangeRates = readExchangeRates;
@@ -242,6 +245,27 @@ export class Gateway {
         return respond(200, { projects: this.projects, defaultProjectId: this.defaultProjectId ?? null });
       }
       if (req.method === 'GET' && path === '/v1/models') return respond(200, { models: await this.availableModels() });
+      const image = /^\/v1\/threads\/([a-zA-Z0-9-]+)\/image$/.exec(path);
+      if (req.method === 'GET' && image) {
+        if (!subject) throw fail(401, '会话图片需通过已授权的 SSH 连接读取');
+        const messageId = url.searchParams.get('messageId');
+        const link = url.searchParams.get('link');
+        if (url.searchParams.size !== 2 || !messageId || messageId.length > 200 || !link || link.length > 2048) {
+          throw fail(400, '无效的会话图片链接');
+        }
+        const thread = this.store.thread(image[1]);
+        if (!thread) throw fail(404, '会话不存在');
+        if (this.loadProjects) this.projects = this.loadProjects();
+        const project = this.projects.find(p => p.id === (thread.projectId || this.legacyProjectId));
+        if (!project || project.archived) throw fail(404, '图片所属工作区已停用');
+        const result = await conversationImage({
+          text: this.store.assistantReply(thread.id, messageId)?.text, link, workspace: project?.path,
+          codexId: thread.codexId, generatedImagesRoot: this.generatedImagesRoot,
+        });
+        res.writeHead(200, { 'Content-Type': result.mime, 'Content-Length': result.bytes.length,
+          'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(result.bytes);
+      }
       if (req.method === 'POST' && path === '/v1/attachments') {
         const b = await this.body(req, 8 * 1024 * 1024);
         const thread = this.store.thread(String(b.threadId || ''));

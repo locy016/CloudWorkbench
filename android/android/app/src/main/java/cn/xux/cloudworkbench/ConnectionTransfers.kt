@@ -18,6 +18,7 @@ internal enum class TransferKind(val title: String) {
     Send("发送消息"),
     Upload("上传附件"),
     Image("下载网页图片"),
+    ConversationImage("读取会话图片"),
     AppUpdateCheck("检查 App 更新"),
     AppUpdateDownload("下载安装包"),
     Approval("提交审批"),

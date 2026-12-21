@@ -31,7 +31,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,path TEXT NOT NULL,mime TEXT NOT NULL,created INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS overview_service_state(name TEXT PRIMARY KEY, state TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS overview_incidents(id INTEGER PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, observedAt INTEGER NOT NULL);
-      UPDATE threads SET status='interrupted',error='管理服务已重启，上次任务中断，可继续对话' WHERE status IN ('running','starting','approval');`);
+      UPDATE threads SET status='interrupted',error='管理服务已重启，上次任务中断，可继续对话' WHERE status IN ('running','starting','approval');
+      UPDATE messages SET status='interrupted' WHERE status='running' AND threadId IN
+        (SELECT id FROM threads WHERE status='interrupted');`);
     if (!this.prepare('PRAGMA table_info(threads)').all().some(c => c.name === 'codexId')) {
       this.db.exec('ALTER TABLE threads ADD COLUMN codexId TEXT; UPDATE threads SET codexId=id;');
     }
@@ -80,6 +82,9 @@ export class Store {
   getAttachment(id) { return this.prepare('SELECT * FROM attachments WHERE id=?').get(id); }
   local(codexId) { return this.prepare('SELECT id FROM threads WHERE codexId=? OR id=?').get(codexId, codexId)?.id; }
   thread(id) { return this.prepare('SELECT * FROM threads WHERE id=?').get(id); }
+  assistantReply(threadId, id) {
+    return this.prepare("SELECT text FROM messages WHERE threadId=? AND id=? AND role='assistant' AND status='completed'").get(threadId, id);
+  }
   list() { return this.prepare('SELECT * FROM threads ORDER BY updated DESC LIMIT 100').all(); }
   recentResults() {
     return this.prepare(`SELECT id,title,projectId,status,updated FROM threads

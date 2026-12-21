@@ -1,4 +1,10 @@
-pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+pluginManagement {
+    if (new File('/etc/workbench-actions-only').exists() ||
+        new File(System.getProperty('user.home'), '.config/workbench-actions-only').exists()) {
+        throw new GradleException('Android builds on this server are disabled. Use GitHub Actions.')
+    }
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {

@@ -720,6 +720,10 @@ private data class MetricValue(val label: String, val value: String, val hint: S
     var history by rememberSaveable { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf<String?>(null) }
+    val threadId = vm.currentId
+    var selectedImage by rememberSaveable(threadId, stateSaver = ConversationImageLink.Saver) {
+        mutableStateOf<ConversationImageLink?>(null)
+    }
     val openHistory = {
         vm.dictation.stop()
         historyError = null
@@ -802,7 +806,11 @@ private data class MetricValue(val label: String, val value: String, val hint: S
         } else LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("messages"), state = list, reverseLayout = true,
             contentPadding = PaddingValues(horizontal = LocalPagePadding.current, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
-            items(vm.messages.asReversed(), key = { it.getString("id") }) { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = 800.dp).fillMaxWidth()) { Message(it) } } }
+            items(vm.messages.asReversed(), key = { it.getString("id") }) { message ->
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 800.dp).fillMaxWidth()) { Message(message) { selectedImage = it } }
+                }
+            }
             if (vm.canLoadOlderMessages) item("older-messages") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(onClick = vm::loadOlderMessages, enabled = vm.hostOnline && !vm.busy,
@@ -848,6 +856,11 @@ private data class MetricValue(val label: String, val value: String, val hint: S
         historyError = null
         vm.select(id, onSuccess = { history = false }, onFailure = { historyError = it })
     }, onClose = { history = false })
+    val image = selectedImage
+    if (threadId != null && image != null) key(threadId, image) {
+        ConversationImageDialog(image.fileName, load = { vm.conversationImage(threadId, image.messageId, image.target) },
+            close = { selectedImage = null })
+    }
 }
 
 @Composable private fun ConversationHistory(
@@ -985,7 +998,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
     }
 }
 
-@Composable private fun Message(m: JSONObject) {
+@Composable private fun Message(m: JSONObject, openImage: (ConversationImageLink) -> Unit) {
     val role = m.getString("role"); val user = role == "user"; val tool = role in listOf("command", "change")
     var expanded by remember(m.getString("id")) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
@@ -997,8 +1010,17 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 shape = RoundedCornerShape(16.dp), border = if (user) null else BorderStroke(1.dp, Outline)) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     val text = m.optString("text")
-                    SelectionContainer { Text(if (tool && !expanded) text.take(360) else text, fontSize = if (tool) 12.sp else 15.sp, lineHeight = if (tool) 18.sp else 23.sp, fontFamily = if (tool) FontFamily.Monospace else FontFamily.Default) }
+                    SelectionContainer {
+                        if (role == "assistant" && m.optString("status") == "completed") {
+                            Text(conversationImageLinks(text, m.getString("id"), openImage), fontSize = 15.sp, lineHeight = 23.sp)
+                        } else {
+                            Text(if (tool && !expanded) text.take(360) else text,
+                                fontSize = if (tool) 12.sp else 15.sp, lineHeight = if (tool) 18.sp else 23.sp,
+                                fontFamily = if (tool) FontFamily.Monospace else FontFamily.Default)
+                        }
+                    }
                     if (tool && text.length > 360) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起" else "展开完整记录") }
+                    if (m.optString("status") == "interrupted") Text("已中断", style = MaterialTheme.typography.labelMedium)
                     if (m.optString("status") == "running") Text("进行中…", color = Accent,
                         style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
                 }

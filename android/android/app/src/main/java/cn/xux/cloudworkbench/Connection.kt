@@ -234,6 +234,9 @@ internal interface WorkbenchConnection {
     }
     suspend fun request(path: String, body: JSONObject? = null, delete: Boolean = false): JSONObject
     suspend fun sync(path: String): JSONObject = request(path)
+    suspend fun conversationImage(threadId: String, messageId: String, link: String): ConversationImage {
+        throw IOException("当前连接无法读取会话图片")
+    }
     suspend fun downloadUpdate(release: AppRelease, file: File, progress: (Long) -> Unit) {
         throw IOException("当前连接无法下载更新")
     }
@@ -465,7 +468,11 @@ internal class Connection(
                 // News may wait for an upstream feed after refreshing its SSH credential.
                 val readCallTimeoutSeconds = when (path.substringBefore('?')) {
                     "/v1/server-data/news", "/v1/server-data/news/article" -> 28L
-                    else -> if (path.startsWith("/v1/builds/")) 25L else 8L
+                    else -> when {
+                        path.startsWith("/v1/builds/") -> 25L
+                        path.substringBefore('?').endsWith("/image") -> 60L
+                        else -> 8L
+                    }
                 }
                 it.timeout().timeout(readCallTimeoutSeconds, TimeUnit.SECONDS)
             }
@@ -485,31 +492,53 @@ internal class Connection(
     private suspend fun gatewayResponse(
         path: String, body: JSONObject?, delete: Boolean, transfer: ConnectionTransfers.Operation
     ): JSONObject = withContext(Dispatchers.IO) {
-        val call = gatewayCall(path, body, delete, transfer)
+        awaitGatewayResponse(gatewayCall(path, body, delete, transfer)) { response ->
+            transfer.receiving()
+            val data = response.body?.let(transfer::measure)?.string().orEmpty()
+            val json = try {
+                JSONObject(data)
+            } catch (e: JSONException) {
+                if (response.isSuccessful) throw GatewayPayloadException(e)
+                JSONObject()
+            }
+            if (!response.isSuccessful) throw GatewayException(response.code, json.optString("error", "请求失败 ${response.code}"))
+            json
+        }
+    }
+
+    private suspend fun <T> awaitGatewayResponse(call: Call, read: (Response) -> T): T =
         suspendCancellableCoroutine { result ->
             result.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = result.resumeWithException(e)
 
                 override fun onResponse(call: Call, response: Response) {
-                    result.resumeWith(runCatching {
-                        response.use {
-                            transfer.receiving()
-                            val data = it.body?.let(transfer::measure)?.string().orEmpty()
-                            val json = try {
-                                JSONObject(data)
-                            } catch (e: JSONException) {
-                                if (it.isSuccessful) throw GatewayPayloadException(e)
-                                JSONObject()
-                            }
-                            if (!it.isSuccessful) throw GatewayException(it.code, json.optString("error", "请求失败 ${it.code}"))
-                            json
-                        }
-                    })
+                    result.resumeWith(runCatching { response.use(read) })
                 }
             })
         }
-    }
+
+    override suspend fun conversationImage(threadId: String, messageId: String, link: String): ConversationImage =
+        transfers.track(TransferKind.ConversationImage) { transfer ->
+            val path = "/v1/threads/${Uri.encode(threadId)}/image?messageId=${Uri.encode(messageId)}&link=${Uri.encode(link)}"
+            awaitGatewayResponse(gatewayCall(path, null, false, transfer)) { response ->
+                transfer.receiving()
+                val body = response.body?.let(transfer::measure) ?: throw IOException("图片响应为空")
+                val source = body.source()
+                if (!response.isSuccessful) {
+                    val message = if (source.request(8193)) null else runCatching {
+                        JSONObject(source.readUtf8()).optString("error").takeIf(String::isNotBlank)
+                    }.getOrNull()
+                    throw GatewayException(response.code, message ?: "无法读取会话图片，请重试")
+                }
+                val mime = body.contentType()?.toString()
+                if (mime !in setOf("image/png", "image/jpeg", "image/webp")) throw IOException("图片格式不受支持")
+                val limit = 12L * 1024 * 1024
+                if (body.contentLength() > limit || source.request(limit + 1)) throw IOException("图片超过 12 MB")
+                ConversationImage(checkNotNull(mime), source.readByteArray())
+            }
+        }
+
     override suspend fun downloadUpdate(release: AppRelease, file: File, progress: (Long) -> Unit) =
         transfers.track(TransferKind.AppUpdateDownload) { transfer ->
             val offset = file.length()
