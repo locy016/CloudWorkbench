@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { feedTopics, TopicDesk } from './search-topics.mjs';
 import { SearchJobs } from './search-jobs.mjs';
 import { Metrics } from './metrics.mjs';
+import { TaskQueue } from './task-queue.mjs';
 import { pageLimit } from './cursors.mjs';
 import { configureHttpTransport, respondJson } from './http-transport.mjs';
 import { privateLoopback } from './mobile-session.mjs';
@@ -35,6 +36,7 @@ export class Gateway {
   startingRequestId = null;
   commands = new Map();
   stopping = false;
+  scheduling = false;
   receiptChecks = new Map();
   constructor({ codex, store, token, cwd, events, sshMobile, readExchangeRates = exchangeRates(), readBuildStatus = buildStatus(),
     newsSources = newsSourceCatalog(), translateNews, builds, releaseApproval,
@@ -48,6 +50,7 @@ export class Gateway {
     }
     Object.assign(this, { codex, store, token, cwd, events, sshMobile, loadProjects, projects, sharedWritableRoots, codexAccess });
     this.generatedImagesRoot = generatedImagesRoot;
+    this.queue = new TaskQueue(store);
     if (loadProjects) this.projects = loadProjects();
     this.listModels = codexModels(codex);
     this.readExchangeRates = readExchangeRates;
@@ -64,7 +67,9 @@ export class Gateway {
     codex.on('disconnected', () => {
       if (this.closing) return;
       this.loaded.clear(); this.approvals.clear(); this.commands.clear();
-      for (const t of store.list()) if (active(t.status)) store.state(t.id, 'interrupted', null, 'Codex 已断开；任务中断，请重新发送');
+      this.queue.hold('Codex 连接中断，请检查执行结果');
+      const t = store.activeThread();
+      if (t) store.state(t.id, 'interrupted', null, 'Codex 已断开，请检查进度后继续');
     });
     this.http = configureHttpTransport(createServer((req, res) => this.handle(req, res)));
   }
@@ -312,12 +317,22 @@ export class Gateway {
           ...this.store.messageUpdates(id, { limit, cursor: url.searchParams.get('cursor') }),
           ...(receipt ? { receipt } : {}) });
       }
+      if (req.method === 'POST' && path === '/v1/task-queue') {
+        const body = await this.body(req, 2048);
+        this.queue.edit(body);
+        this.scheduleNext();
+        return respond(200, this.queue.snapshot());
+      }
       if (req.method === 'GET' && path === '/v1/threads') {
+        const recent = this.store.list();
+        const live = this.store.activeThread();
+        if (live && !recent.some(t => t.id === live.id)) recent.unshift(live);
         const projectsWithEmptyThreads = this.projects
           .filter(project => !project.archived && this.store.hasEmptyThreads(project.id, this.legacyProjectId))
           .map(project => project.id);
         return respond(200, {
-          threads: this.store.list(), projectsWithEmptyThreads, approvals: [...this.approvals.values()], recentResults: this.store.recentResults(),
+          threads: recent, projectsWithEmptyThreads, approvals: [...this.approvals.values()], recentResults: this.store.recentResults(),
+          taskQueue: this.queue.snapshot(),
           supportsSteer: true,
         });
       }
@@ -336,7 +351,7 @@ export class Gateway {
         const id = randomUUID(); this.store.create(id, String(b.title || '新的对话').slice(0, 60), project.id, model);
         return respond(201, this.snapshot(id));
       }
-      const match = path.match(/^\/v1\/threads\/([a-zA-Z0-9-]+)(?:\/(messages|cancel|model|steer))?$/);
+      const match = path.match(/^\/v1\/threads\/([a-zA-Z0-9-]+)(?:\/(messages|cancel|model|steer|resume))?$/);
       if (match) {
         const [, id, action] = match;
         const thread = this.store.thread(id);
@@ -356,11 +371,21 @@ export class Gateway {
           if (!latest) throw fail(404, '会话不存在');
           const project = this.projects.find(p => p.id === (latest.projectId || this.legacyProjectId));
           if (!project || project.archived) throw fail(409, '此工作区已停用，仅可查看历史会话');
-          if (active(latest.status)) throw fail(409, '此会话正在运行，任务结束后可切换模型');
+          if (active(latest.status) || this.queue.has(id)) throw fail(409, '此会话有运行或排队中的任务，结束后可切换模型');
           this.store.setModel(id, model);
           return respond(200, { thread: this.store.thread(id) });
         }
         if (req.method === 'POST' && action === 'messages') return respond(200, await this.message(id, await this.body(req)));
+        if (req.method === 'POST' && action === 'resume') {
+          const body = await this.body(req, 2048);
+          const latest = this.store.thread(id);
+          if (!latest?.codexId || latest.status !== 'interrupted' || latest.updated !== body?.expectedUpdated)
+            throw fail(409, '该会话已变化或没有可恢复的上下文，请刷新后查看');
+          const result = await this.message(id, { requestId: body.requestId,
+            text: '继续上次中断的任务。请先核对原要求、已完成的步骤和当前实际状态，仅执行剩余工作。不要重复已完成的操作。遇到操作结果不明或需要授权时，请先向我确认。'
+          }, { resume: true });
+          return respond(200, result);
+        }
         if (req.method === 'POST' && action === 'steer') {
           return respond(200, await this.steer(id, await this.body(req, 32768)));
         }
@@ -379,6 +404,7 @@ export class Gateway {
     } catch (e) { if (!res.headersSent && !res.destroyed) respond(e.status || 500, { error: e.message || '服务异常' }); else res.destroy(); }
   }
   deleteThreads(ids) {
+    if (ids.some(id => this.queue.has(id))) throw fail(409, '请先移除该会话的排队任务');
     const pending = new Set([...this.approvals.values()].map(approval => approval.threadId));
     if (ids.some(id => pending.has(id))) throw fail(409, '有会话正在等待审批');
     this.store.deleteThreads(ids);
@@ -433,6 +459,7 @@ export class Gateway {
   async interrupt(thread) {
     if (this.stopping) throw fail(409, '任务正在停止，请稍后查看');
     this.stopping = true;
+    this.queue.hold('任务已请求停止，请核对后继续队列');
     const threadId = thread.codexId;
     const turnId = thread.turnId;
     // turn/interrupt stops generation but Codex can leave terminal processes alive.
@@ -465,9 +492,7 @@ export class Gateway {
       } catch {
         throw fail(409, '已请求停止本轮，但无法确认命令是否已退出，请核对执行记录');
       }
-    } finally {
-      this.stopping = false;
-    }
+    } finally { this.stopping = false; this.scheduleNext(); }
   }
   async steer(id, body) {
     const { requestId, expectedTurnId, text } = body || {};
@@ -520,9 +545,34 @@ export class Gateway {
       return confirm();
     } finally { this.steering = false; }
   }
-  async message(id, b) {
+  scheduleNext() {
+    if (this.closing || this.scheduling || this.lock || this.stopping || this.queue.reason || !this.queue.has()) return;
+    this.scheduling = true;
+    setImmediate(async () => {
+      try {
+        if (this.closing) return;
+        if (this.draining && await this.draining()) {
+          if (!this.closing) this.queue.hold('服务维护中，请稍后继续队列');
+          return;
+        }
+        if (this.closing || this.queue.reason || this.lock || this.stopping || this.store.activeThread()) return;
+        const row = this.queue.head();
+        if (!row) return;
+        if (this.loadProjects) this.projects = this.loadProjects();
+        const result = await this.message(row.threadId, JSON.parse(row.payload), { row });
+        if (result.receipt.state !== 'accepted') this.queue.hold('上一项受理结果待核对');
+      } catch {
+        if (!this.closing) this.queue.hold('任务启动失败，请检查会话、工作区和附件');
+      } finally {
+        this.scheduling = false;
+        if (!this.closing && !this.store.activeThread()) this.scheduleNext();
+      }
+    });
+  }
+  async message(id, b, { row, resume = false } = {}) {
     const thread = this.store.thread(id);
     if (!thread) throw fail(404, '会话不存在');
+    if (b?.enqueue !== undefined && typeof b.enqueue !== 'boolean') throw fail(400, '排队参数无效');
     if (typeof b.text !== 'string' || !b.text.trim() || b.text.length > 12000) throw fail(400, '请输入 1–12000 字的消息');
     if (!validRequestId(b.requestId)) throw fail(400, '缺少有效请求标识');
     if (b.attachmentIds && (!Array.isArray(b.attachmentIds) || b.attachmentIds.length > 4)) throw fail(400, '最多发送四张图片');
@@ -538,17 +588,28 @@ export class Gateway {
       thread.projectId || this.legacyProjectId, id, b.text, context, attachments.map(a => a.id)
     ])).digest('hex');
     const old = this.store.request(b.requestId);
-    if (old) {
+    if (row) {
+      if (old?.state !== 'queued' || old.threadId !== id || old.inputHash !== inputHash)
+        throw fail(409, '排队内容已变化');
+    } else if (old) {
       if (old.threadId !== id) throw fail(409, '请求标识已被使用');
       if (old.inputHash && old.inputHash !== inputHash) throw fail(409, '请求编号与原提交内容不符');
-      const receipt = await this.checkReceipt(thread, b.requestId, true);
-      if (receipt.state !== 'failed') return { ...this.snapshot(id), duplicate: true, receipt };
+      const receipt = old.state === 'failed' ? this.receipt(id, b.requestId) : await this.checkReceipt(thread, b.requestId, true);
+      if (receipt.state !== 'failed') return { ...this.snapshot(id), duplicate: true, receipt, taskQueue: this.queue.snapshot() };
+      if (resume) throw fail(409, '请核对原任务后重新提交');
     }
-    if (this.lock || this.stopping || this.store.list().some(t => active(t.status))) throw fail(409, '已有任务正在运行，请等待或取消后再发送');
     const project = this.projects.find(p => p.id === (thread.projectId || this.legacyProjectId));
     if (!project) throw fail(409, '此会话的项目已撤销接入，请在电脑上检查项目配置');
     if (project.archived) throw fail(409, '此工作区已停用，仅可查看历史会话');
     const cwd = project.path;
+    if (row && row.workspace !== cwd) throw fail(409, '工作区目录已变化');
+    if (b.enqueue) {
+      this.queue.enqueue(id, b, inputHash, cwd);
+      this.scheduleNext();
+      return { ...this.snapshot(id), receipt: this.receipt(id, b.requestId), taskQueue: this.queue.snapshot() };
+    }
+    if (this.lock || this.stopping || this.store.activeThread()) throw fail(409, '已有任务正在运行，请等待或加入队列');
+    if (!row && this.queue.has() && !(resume && this.queue.reason)) throw fail(409, '已有排队任务，请加入队列');
     const skillContext = project.skillPrompt ? textInput('当前工作区 README 中的技能提示词：\n' + project.skillPrompt) : [];
     const input = [...skillContext, ...textInput(b.text + context), ...attachments.map(a => ({ type: 'localImage', path: a.path }))];
     this.lock = true;
@@ -572,7 +633,7 @@ export class Gateway {
         if (remoteId) {
           try { await this.codex.rpc('thread/resume', { threadId: remoteId, ...options }); }
           catch (e) {
-            if (!e.message.includes('no rollout found') || this.store.messages(id).some(m => m.role !== 'user')) throw e;
+            if (resume || !e.message.includes('no rollout found') || this.store.messages(id).some(m => m.role !== 'user')) throw e;
             remoteId = null;
           }
         }
@@ -595,22 +656,28 @@ export class Gateway {
         return { ...this.snapshot(id), receipt: this.receipt(id, b.requestId) };
       }
       if (record?.state === 'dispatching' && ![-32600, -32601, -32602].includes(e.rpcCode)) {
+        this.queue.hold('上一项受理结果待核对');
         this.store.finishRequest(b.requestId, 'unknown');
         if (this.store.thread(id).status === 'starting') this.store.state(id, 'interrupted', null, '任务已提交，受理结果待核对');
         return { ...this.snapshot(id), receipt: this.receipt(id, b.requestId) };
       }
       if (e.message.includes('超时')) this.codex.close();
-      this.store.state(id, 'failed', null, e.message); this.store.finishRequest(b.requestId, 'failed'); throw e;
+      this.queue.hold('上一项启动失败，请检查后继续');
+      this.store.state(id, resume ? 'interrupted' : 'failed', null, e.message); this.store.finishRequest(b.requestId, 'failed'); throw e;
     }
-    finally { this.startingRequestId = null; this.lock = false; }
+    finally { this.startingRequestId = null; this.lock = false; this.scheduleNext(); }
   }
   onNotification({ method, params: p = {} }) {
     const remote = p.threadId || p.thread?.id; const id = remote && this.store.local(remote); if (!id) return;
     if (method === 'turn/started') this.store.state(id, 'running', p.turn.id);
     if (method === 'turn/completed') {
+      const current = this.store.thread(id);
+      if (current.turnId && p.turn.id && current.turnId !== p.turn.id) return;
       this.commands.delete(p.turn.id ?? this.store.thread(id).turnId);
       this.store.state(id, p.turn.status === 'completed' ? 'idle' : p.turn.status, null, p.turn.error?.message || null);
       for (const [key, a] of this.approvals) if (a.threadId === id) this.approvals.delete(key);
+      if (p.turn.status === 'completed') this.scheduleNext();
+      else this.queue.hold('上一轮已中断或失败，请核对后继续');
     }
     if (method === 'serverRequest/resolved') {
       for (const [key, a] of this.approvals) if (a.rpcId === p.requestId) this.approvals.delete(key);

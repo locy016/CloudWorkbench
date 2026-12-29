@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Gateway } from '../src/gateway.mjs';
 import { Store } from '../src/store.mjs';
+import { TaskQueue } from '../src/task-queue.mjs';
 import { newsTranslation } from '../src/news-translation.mjs';
 class Fake extends EventEmitter {
   calls = []; replies = []; process = {}; count = 0;
@@ -36,6 +37,82 @@ async function fixture(t, options = {}) {
   };
   return { g, codex, store, call };
 }
+const tick = () => new Promise(resolve => setImmediate(resolve));
+test('queue orders by priority then arrival, respects approvals, and deduplicates after dispatch', async t => {
+  const { call, store, codex } = await fixture(t);
+  const a = (await call('/v1/threads', {})).body.thread.id;
+  const b = (await call('/v1/threads', {})).body.thread.id;
+  const post = (id, body) => call('/v1/threads/' + id + '/messages', body);
+  const job = n => ({ requestId: 'queue-request-' + n, text: '任务 ' + n, enqueue: true });
+  await post(a, { requestId: 'running-request', text: '前置任务' });
+  const remote = store.thread(a).codexId;
+  const finish = id => codex.emit('notification', { method: 'turn/completed', params: {
+    threadId: store.thread(id).codexId, turn: { status: 'completed', id: 'turn-1' },
+  } });
+  for (const n of [1, 2, 3]) assert.equal((await post(b, job(n))).body.receipt.state, 'queued');
+  assert.equal((await post(b, job(1))).body.duplicate, true);
+  assert.equal((await post(b, { ...job(1), text: '冲突' })).status, 409);
+  assert.equal(store.messages(b).length, 0);
+  assert.equal((await call('/v1/threads/' + b, undefined, {}, 'DELETE')).status, 409);
+  assert.deepEqual((await call('/v1/threads/cleanup', { projectId: 'default' })).body.deleted, []);
+  const edit = priority => call('/v1/task-queue', { action: 'priority', requestId: job(3).requestId, priority });
+  assert.equal((await edit(10)).status, 400);
+  assert.deepEqual((await edit(2)).body.items.map(r => r.preview), ['任务 3', '任务 1', '任务 2']);
+  codex.emit('request', { id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: remote } });
+  await tick();
+  assert.equal(store.activeThread().status, 'approval');
+  assert.equal(store.messages(b).length, 0);
+  finish(a); await tick();
+  assert.equal((await edit(0)).status, 409);
+  assert.equal((await post(b, job(3))).body.receipt.state, 'accepted');
+  finish(b); await tick(); finish(b); await tick();
+  assert.deepEqual(codex.calls.filter(c => c.method === 'turn/start').map(c => c.params.input[0].text),
+    ['前置任务', '任务 3', '任务 1', '任务 2']);
+  assert.equal((await call('/v1/threads')).body.taskQueue.items.length, 0);
+});
+test('interruption holds queued work and resume checks the exact interrupted conversation', async t => {
+  const { call, codex, store } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const base = '/v1/threads/' + id;
+  await call(base + '/messages', { requestId: 'initial-request', text: '第一步' });
+  const remote = store.thread(id).codexId;
+  const next = { requestId: 'queued-request', text: '下一步', enqueue: true };
+  await call(base + '/messages', next);
+  await call(base + '/cancel', { expectedTurnId: 'turn-1' });
+  const expectedUpdated = store.thread(id).updated;
+  assert.equal((await call('/v1/threads')).body.taskQueue.paused, true);
+  assert.equal((await call(base + '/resume', { requestId: 'resume-request', expectedUpdated: expectedUpdated - 1 })).status, 409);
+  codex.emit('disconnected');
+  const body = { requestId: 'resume-request', expectedUpdated };
+  assert.equal((await call(base + '/resume', body)).body.thread.status, 'running');
+  assert.equal((await call(base + '/resume', body)).status, 409);
+  assert.equal(codex.calls.find(c => c.method === 'thread/resume').params.threadId, remote);
+  assert.match(codex.calls.filter(c => c.method === 'turn/start').at(-1).params.input[0].text, /不要重复/);
+  assert.equal((await call('/v1/task-queue', { action: 'remove', requestId: next.requestId })).body.items.length, 0);
+  assert.equal((await call(base + '/messages', next)).body.receipt.state, 'cancelled');
+  assert.equal(codex.calls.filter(c => c.method === 'turn/start').length, 2);
+});
+test('queue restart requires explicit continuation and preserves images without re-enqueueing', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'queue-'));
+  const path = join(directory, 'test.db');
+  const first = new Store(path);
+  first.create('abc', '测试', 'default');
+  first.attachment('upload', 'abc', '/test/image.png', 'image/png');
+  const { createHash } = await import('node:crypto');
+  const hash = createHash('sha256').update(JSON.stringify(['default', 'abc', '有图', '', ['upload']])).digest('hex');
+  new TaskQueue(first).enqueue('abc', { requestId: 'persist-request', text: '有图', attachmentIds: ['upload'] }, hash, '/test/work');
+  first.close();
+  const { call, store, codex } = await fixture(t, { store: new Store(path) });
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const queue = (await call('/v1/threads')).body.taskQueue;
+  assert.equal(queue.paused, true);
+  assert.equal(queue.items[0].images, 1);
+  assert.equal(codex.calls.length, 0);
+  await call('/v1/task-queue', { action: 'continue' });
+  await tick();
+  assert.equal(store.request('persist-request').state, 'accepted');
+  assert.equal(codex.calls.find(c => c.method === 'turn/start').params.input[1].path, '/test/image.png');
+});
 test('assistant defaults new threads while legacy workspaces and the selected model survive resume', async t => {
   const { call, store, codex } = await fixture(t, { projects: [
     { id: 'site', name: 'Website', path: '/test/site' },

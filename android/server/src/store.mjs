@@ -8,6 +8,7 @@ import { decodeCursor, encodeCursor, requireInteger } from './cursors.mjs';
 const emptyThreadConditions = `WHERE COALESCE(projectId, ?) = ?
   AND status NOT IN ('starting', 'running', 'approval')
   AND NOT EXISTS (SELECT 1 FROM messages WHERE threadId = threads.id)
+  AND NOT EXISTS (SELECT 1 FROM task_queue WHERE threadId = threads.id)
   AND NOT EXISTS (SELECT 1 FROM attachments WHERE threadId = threads.id)`;
 const overviewIncidentStates = new Set(['failed', 'inactive', 'unknown', 'not-found', 'maintenance']);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,6 +27,12 @@ export class Store {
       CREATE INDEX IF NOT EXISTS messages_thread ON messages(threadId,created);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,state TEXT NOT NULL,turnId TEXT);
       CREATE TABLE IF NOT EXISTS request_inputs(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,inputHash TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_queue(seq INTEGER PRIMARY KEY AUTOINCREMENT,requestId TEXT UNIQUE NOT NULL,
+        threadId TEXT NOT NULL,priority INTEGER NOT NULL,created INTEGER NOT NULL,payload TEXT NOT NULL,workspace TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS queue_order ON task_queue(priority DESC,seq);
+      CREATE TABLE IF NOT EXISTS queue_control(id INTEGER PRIMARY KEY,reason TEXT);
+      INSERT OR IGNORE INTO queue_control VALUES(1,NULL);
+      UPDATE queue_control SET reason='服务已重启，请核对待执行任务' WHERE EXISTS(SELECT 1 FROM task_queue);
       CREATE TABLE IF NOT EXISTS build_requests(requestId TEXT PRIMARY KEY, branch TEXT NOT NULL, selected TEXT,
         source TEXT NOT NULL, createdAt INTEGER NOT NULL, state TEXT NOT NULL, runId INTEGER UNIQUE, rejection INTEGER);
       CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,threadId TEXT NOT NULL,path TEXT NOT NULL,mime TEXT NOT NULL,created INTEGER NOT NULL);
@@ -86,6 +93,9 @@ export class Store {
     return this.prepare("SELECT text FROM messages WHERE threadId=? AND id=? AND role='assistant' AND status='completed'").get(threadId, id);
   }
   list() { return this.prepare('SELECT * FROM threads ORDER BY updated DESC LIMIT 100').all(); }
+  activeThread() {
+    return this.prepare("SELECT * FROM threads WHERE status IN ('starting','running','approval') LIMIT 1").get();
+  }
   hasMessage(threadId, id) {
     return !!this.prepare('SELECT 1 FROM messages WHERE threadId=? AND id=?').get(threadId, id);
   }
@@ -284,6 +294,7 @@ export class Store {
       this.prepare(`INSERT INTO requests(id,threadId,state) VALUES(?,?,'starting')
         ON CONFLICT(id) DO UPDATE SET state='starting',turnId=NULL`).run(id, threadId);
       if (inputHash) this.prepare('INSERT OR IGNORE INTO request_inputs VALUES(?,?,?)').run(id, threadId, inputHash);
+      this.prepare('DELETE FROM task_queue WHERE requestId=? AND threadId=?').run(id, threadId);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
