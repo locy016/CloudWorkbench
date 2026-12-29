@@ -697,6 +697,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
 
 @Composable private fun ProjectPage(vm: WorkbenchModel) {
     if (vm.projectSection == "任务") Tasks(vm) else Conversations(vm)
+    TaskDialogs(vm)
 }
 
 @Composable private fun ProjectSections(vm: WorkbenchModel, modifier: Modifier) {
@@ -766,6 +767,8 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             }
         }
         val list = key(vm.currentId) { rememberLazyListState() }
+        val scope = rememberCoroutineScope()
+        val showLatest by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 450 } }
         if (vm.messages.isEmpty() && vm.currentId != null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(when {
@@ -795,7 +798,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                             "了解当前项目" to "查看项目目录，介绍已有项目，不修改文件。"
                         )
                         for ((label, prompt) in prompts) {
-                            OutlinedButton(onClick = { vm.draft = prompt }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            OutlinedButton(onClick = { vm.insertDraft(prompt) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                                 Text(label, Modifier.weight(1f), fontSize = 14.sp, maxLines = 1)
                                 Icon(Icons.Outlined.ArrowForward, null, Modifier.size(18.dp))
                             }
@@ -808,7 +811,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
             items(vm.messages.asReversed(), key = { it.getString("id") }) { message ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 800.dp).fillMaxWidth()) { Message(message) { selectedImage = it } }
+                    Box(Modifier.widthIn(max = 800.dp).fillMaxWidth()) { Message(vm, message) { selectedImage = it } }
                 }
             }
             if (vm.canLoadOlderMessages) item("older-messages") {
@@ -818,6 +821,12 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 }
             }
         }
+        if (showLatest && vm.messages.isNotEmpty() && !keyboardOpen) {
+            TextButton(onClick = { scope.launch { list.scrollToItem(0) } }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("回到最新消息 ↓")
+            }
+        }
+        if (!keyboardOpen && !floatingKeyboard) InstructionBar(vm)
         vm.current?.optString("error")?.takeIf { it.isNotBlank() && it != "null" }?.let { Text(it, Modifier.padding(horizontal = LocalPagePadding.current), color = Amber, fontSize = 12.sp) }
         if (!keyboardOpen && vm.pendingApprovals.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Surface(onClick = { vm.openProject("任务") }, color = WarmSurface, shape = RoundedCornerShape(14.dp),
@@ -998,13 +1007,13 @@ private data class MetricValue(val label: String, val value: String, val hint: S
     }
 }
 
-@Composable private fun Message(m: JSONObject, openImage: (ConversationImageLink) -> Unit) {
+@Composable private fun Message(vm: WorkbenchModel, m: JSONObject, openImage: (ConversationImageLink) -> Unit) {
     val role = m.getString("role"); val user = role == "user"; val tool = role in listOf("command", "change")
     var expanded by remember(m.getString("id")) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
         Column(Modifier.widthIn(max = if (user) 640.dp else 800.dp).testTag("message-$role"),
             horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-            Text(if (user) "你" else if (role == "command") "执行记录" else if (role == "change") "文件变更" else if (role == "system") "系统提示" else "Codex",
+            Text(if (user && m.getString("id").startsWith("steer-")) "你 · 补充指令" else if (user) "你" else if (role == "command") "执行记录" else if (role == "change") "文件变更" else if (role == "system") "系统提示" else "Codex",
                 color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
             Surface(color = if (user) AccentSurface else if (tool) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(16.dp), border = if (user) null else BorderStroke(1.dp, Outline)) {
@@ -1020,6 +1029,19 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                         }
                     }
                     if (tool && text.length > 360) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起" else "展开完整记录") }
+                    if (!tool && text.isNotBlank() && m.optString("status") != "running") {
+                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        Row {
+                            TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) }) { Text("复制") }
+                            if (!vm.selectedConversationArchived) TextButton(onClick = {
+                                val quote = text.take(800).dropLastWhile { it.isHighSurrogate() }.trimEnd()
+                                vm.insertDraft(if (user) text else "> " + quote.replace("\n", "\n> ") +
+                                    (if (text.length > 800) "…" else "") + "\n\n我的问题是：")
+                            }, enabled = !vm.busy && vm.dictation.stage == null && !vm.retrySubmission) {
+                                Text(if (user) "再次编辑" else if (text.length > 800) "引用前 800 字" else "引用追问")
+                            }
+                        }
+                    }
                     if (m.optString("status") == "interrupted") Text("已中断", style = MaterialTheme.typography.labelMedium)
                     if (m.optString("status") == "running") Text("进行中…", color = Accent,
                         style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
@@ -1030,9 +1052,8 @@ private data class MetricValue(val label: String, val value: String, val hint: S
 }
 
 @Composable private fun Tasks(vm: WorkbenchModel) {
-    var stopId by remember { mutableStateOf<String?>(null) }
     val task = vm.activeThread
-    val canAct = vm.hostOnline && !vm.busy && !vm.connecting
+    val canAct = vm.serverDataConnected && !vm.busy
     val connected = vm.hostOnline && vm.serverDataConnected
     val operations = remember(vm) { movableContentOf { online: Boolean -> TaskOperationPanels(vm.releaseApprovals, vm.buildStatus, online) } }
     val needsRelease = vm.releaseApprovals.rows.any { it.state == "awaiting-approval" || it.state == "signing-failed" }
@@ -1054,7 +1075,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             else Text("此请求已处理或已失效", color = Muted, style = MaterialTheme.typography.bodyMedium)
             return@PageColumn
         }
-        val releaseFirst = needsRelease || keepReleaseFirst || (task == null && vm.pendingApprovals.isEmpty())
+        val releaseFirst = needsRelease || keepReleaseFirst
         if (releaseFirst) operations(connected)
         if (vm.pendingApprovals.isNotEmpty()) {
             Text("待你确认", style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("pendingTaskApprovals"))
@@ -1075,23 +1096,22 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 val state = task.getString("status")
                 TaskPanelHeading("当前 Codex 任务", Icons.Outlined.TaskAlt)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(task.getString("title"), Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(vm.threadTitle(task), Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     TaskBadge(stateText(state), if (state == "approval") TaskTone.Waiting else TaskTone.Active)
                 }
                 Text(vm.projectName(task.optString("projectId")), color = Muted, style = MaterialTheme.typography.bodySmall)
                 ActionRow {
                     FilledTonalButton(onClick = { vm.select(id) }, enabled = canAct) { Text("打开会话") }
-                    TextButton(onClick = { stopId = id }, enabled = canAct, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("停止任务") }
+                    vm.taskTarget()?.let { target ->
+                        if (vm.supportsSteer && state == "running") SteerButton(vm, target)
+                        TextButton(onClick = { vm.taskControls.stopping = target }, enabled = canAct, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("停止任务") }
+                    }
                 }
             }
         }
+        if (vm.taskControls.pending != null) InstructionBar(vm)
+        TaskBoard(vm)
         if (!releaseFirst) operations(connected)
-    }
-    stopId?.let { id ->
-        AlertDialog(onDismissRequest = { stopId = null }, title = { Text("停止当前任务？") },
-            text = { Text("已产生的会话记录会保留。") },
-            confirmButton = { TextButton(onClick = { stopId = null; vm.cancel(id) }, enabled = canAct) { Text("确认停止") } },
-            dismissButton = { TextButton(onClick = { stopId = null }) { Text("返回") } })
     }
 }
 @Composable private fun ApprovalCard(a: JSONObject, vm: WorkbenchModel) {
@@ -1105,21 +1125,28 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             Icon(if (needsInput) Icons.Outlined.ChatBubbleOutline else Icons.Outlined.GppMaybe, null, Modifier.size(20.dp), tint = Amber)
             Text(if (needsInput) "Codex 需要补充信息" else "操作审批", color = Amber, style = MaterialTheme.typography.titleMedium)
         }
+        val source = vm.threads.firstOrNull { it.optString("id") == a.optString("threadId") }
+        if (source != null && vm.focusedApprovalId == null) {
+            Text(vm.projectName(vm.threadProjectId(source)) + " · " + vm.threadTitle(source), color = Muted,
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (needsInput) {
-            val answers = remember(a.getString("id")) { mutableStateMapOf<String, String>() }
+            val answers = vm.taskControls.answers.getOrPut(a.getString("id")) { mutableStateMapOf() }
             val questions = p.optJSONArray("questions")?.objects().orEmpty()
             questions.forEach { q ->
                 Text(q.getString("question"), Modifier.padding(top = 12.dp))
                 q.optJSONArray("options")?.objects()?.takeIf { it.isNotEmpty() }?.let { options ->
                     ActionRow {
                         options.forEach { option ->
-                            TextButton(onClick = { answers[q.getString("id")] = option.getString("label") }) { Text(option.getString("label")) }
+                            val label = option.getString("label")
+                            FilterChip(selected = answers[q.getString("id")] == label,
+                                onClick = { answers[q.getString("id")] = label }, label = { Text(label) })
                         }
                     }
                 }
                 OutlinedTextField(value = answers[q.getString("id")] ?: "", onValueChange = { answers[q.getString("id")] = it }, label = { Text("你的回答") }, modifier = Modifier.fillMaxWidth())
             }
-            Button(onClick = { vm.answers(a, answers.toMap()) }, enabled = vm.hostOnline && !vm.busy && !vm.connecting && questions.all { !answers[it.getString("id")].isNullOrBlank() }) { Text("提交回答") }
+            Button(onClick = { vm.answers(a, answers.toMap()) }, enabled = vm.serverDataConnected && !vm.busy && questions.isNotEmpty() && questions.all { !answers[it.getString("id")].isNullOrBlank() }) { Text("提交回答") }
         } else {
             Text(p.optString("reason").takeIf { it != "null" && it.isNotBlank() } ?: "此操作需要你的授权", Modifier.padding(vertical = 8.dp))
             var canExpand by remember(details) { mutableStateOf(false) }

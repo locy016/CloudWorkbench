@@ -274,7 +274,8 @@ internal fun ConversationComposer(vm: WorkbenchModel, statusHint: String?, onEdi
                                 if (attachments) "关闭附件" else "添加附件", tint = if (attachmentsEnabled) Accent else Muted)
                         }
                         if (vm.running) {
-                            FilledTonalIconButton(onClick = { vm.currentId?.let(vm::cancel) }, enabled = canAct, modifier = Modifier.size(44.dp)) {
+                            val target = vm.taskTarget()
+                            FilledTonalIconButton(onClick = { vm.taskControls.stopping = target }, enabled = canAct && target != null && vm.serverDataConnected, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Outlined.Stop, "取消任务")
                             }
                         } else if (hasDraft) {

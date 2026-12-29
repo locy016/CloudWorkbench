@@ -686,6 +686,100 @@ class ReconnectionTest {
         }
     }
 
+    @Test
+    fun pendingInstructionSurvivesRestartAndOnlyChecksOriginalReceipt() {
+        onMain { gateway.threadStatus = "running" }
+        await { model.taskTarget() != null && model.supportsSteer }
+        val draft = onMain {
+            model.draft = "既有的下一轮草稿"
+            Instruction(checkNotNull(model.taskTarget()), "请先汇报进展").also {
+                model.submitInstruction(it, false)
+            }
+        }
+        await { model.taskControls.pending != null && !model.busy }
+        onMain { gateway.threadStatus = "idle"; recreateModel() }
+        await { model.serverDataConnected && model.supportsSteer && model.current != null }
+        onMain {
+            assertEquals(draft, model.taskControls.pending)
+            model.submitInstruction(draft, false)
+            model.submitInstruction(draft, true)
+        }
+        await { model.taskControls.pending == null && !model.busy }
+        onMain {
+            assertEquals(listOf(false, true), gateway.instructions.map { it.getBoolean("checkOnly") })
+            assertTrue(gateway.instructions.all { it.getString("requestId") == draft.requestId })
+            assertTrue(gateway.posted.isEmpty())
+            assertEquals("既有的下一轮草稿", model.draft)
+        }
+    }
+
+    @Test
+    fun liveControlsKeepDraftAndRequireConfirmationForStop() {
+        onMain { gateway.threadStatus = "running"; model.draft = "下一轮交流内容"; model.openProject() }
+        await { model.taskTarget() != null && model.supportsSteer }
+        withScreen {
+            compose.onNodeWithContentDescription("取消任务").performClick()
+            compose.onNodeWithText("确认停止").assertIsDisplayed()
+            compose.onNodeWithText("返回").performClick()
+            compose.onNodeWithText("补充指令").performClick()
+            compose.onNodeWithText("先汇报进展").performClick()
+            compose.onNodeWithTag("instructionText").assertTextContains("先汇报进展")
+            if (InstrumentationRegistry.getArguments().getString("review") == "true") captureReviewScreen("instruction")
+            compose.onNodeWithText("发送补充").performClick()
+            await { model.taskControls.pending != null && !model.busy }
+            compose.onNodeWithText("查询回执").performClick()
+            await { model.taskControls.pending == null }
+            assertEquals("下一轮交流内容", onMain { model.draft })
+            assertEquals(2, onMain { gateway.instructions.size })
+        }
+    }
+
+    @Test
+    fun filterFollowReopenAndQuoteWithoutReplacingDraft() {
+        onMain {
+            gateway.threadStatus = "interrupted"
+            gateway.hasRecentResult = true
+            model.openProject("任务")
+        }
+        await { model.current?.optString("status") == "interrupted" && model.latestResults.isNotEmpty() }
+        withScreen {
+            compose.onNodeWithTag("taskFilter-1").performScrollTo().performClick()
+            compose.onNodeWithTag("taskRow-$THREAD").assertExists()
+            compose.onNodeWithTag("taskRow-$RESULT_THREAD").assertDoesNotExist()
+            compose.onNodeWithTag("taskFilter-0").performClick()
+            compose.onNodeWithTag("follow-$RESULT_THREAD").performScrollTo().performClick()
+            compose.onNodeWithTag("taskFilter-2").performScrollTo().performClick()
+            compose.onNodeWithTag("taskRow-$THREAD").assertDoesNotExist()
+            compose.onNodeWithContentDescription("搜索任务").performScrollTo().performClick()
+            compose.onNodeWithTag("taskQuery").performTextInput("不存在的标题")
+            compose.onNodeWithText("未找到匹配的任务").assertExists()
+            compose.onNodeWithContentDescription("关闭任务搜索").performScrollTo().performClick()
+            compose.onNodeWithTag("taskRow-$RESULT_THREAD").performScrollTo().performClick()
+            await { model.currentId == RESULT_THREAD }
+            onMain { model.draft = "原有草稿" }
+            compose.onNodeWithText("引用追问").performClick()
+            assertTrue(onMain { model.draft.startsWith("原有草稿\n> 验收结果已就绪") })
+            assertTrue(gateway.posted.isEmpty())
+            onMain { recreateModel() }
+            assertTrue(onMain { RESULT_THREAD in model.taskControls.followed })
+        }
+    }
+
+    private fun withScreen(block: () -> Unit) {
+        val activity = instrument.startActivitySync(Intent(app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try {
+            onMain {
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.setContent { WorkbenchTheme { Workbench(model) } }
+            }
+            block()
+        } finally {
+            onMain { activity.finish() }
+            instrument.waitForIdleSync()
+        }
+    }
+
     private fun recreateModel() {
         model.foreground(false)
         models.clear()
@@ -719,6 +813,7 @@ class ReconnectionTest {
         var hideReceiptMessages = false
         var uncertain = false
         var threadStatus = "idle"
+        val instructions = mutableListOf<JSONObject>()
         var uploads = 0
         val posted = mutableListOf<String>()
         val updatePaths = mutableListOf<String>()
@@ -815,7 +910,9 @@ class ReconnectionTest {
                         .put(JSONObject().put("id", OTHER_PROJECT).put("name", "项目乙")))
                     "/v1/threads" -> JSONObject().put("threads", JSONArray().put(thread()).apply {
                         if (overviewApprovals.length() > 0) put(otherThread())
+                        if (hasRecentResult) put(resultThread())
                     })
+                        .put("supportsSteer", true)
                         .put("projectsWithEmptyThreads", JSONArray())
                         .put("approvals", overviewApprovals)
                         .put("recentResults", if (hasRecentResult) JSONArray().put(resultThread()) else JSONArray())
@@ -827,6 +924,13 @@ class ReconnectionTest {
                         assertEquals(THREAD, body?.getString("threadId"))
                         assertEquals("image/png", body?.getString("mime"))
                         JSONObject().put("id", "attachment-${++uploads}")
+                    }
+                    "/v1/threads/$THREAD/steer" -> {
+                        val instruction = checkNotNull(body)
+                        assertEquals("turn-1", instruction.getString("expectedTurnId"))
+                        instructions.add(instruction)
+                        JSONObject().put("requestId", instruction.getString("requestId")).put("turnId", "turn-1")
+                            .put("state", if (instruction.getBoolean("checkOnly")) "accepted" else "unknown")
                     }
                     "/v1/threads/$THREAD/messages" -> {
                         val submission = checkNotNull(body)
@@ -853,6 +957,7 @@ class ReconnectionTest {
         }.also { latestConnection = it }
 
         private fun thread() = JSONObject().put("id", THREAD).put("status", threadStatus).put("projectId", "default")
+            .put("turnId", if (threadStatus == "running") "turn-1" else JSONObject.NULL)
         private fun otherThread() = JSONObject().put("id", OTHER_THREAD).put("status", "approval").put("projectId", OTHER_PROJECT)
         private fun resultThread() = JSONObject().put("id", RESULT_THREAD).put("title", "最近完成的检查")
             .put("status", "idle").put("projectId", "default").put("updated", 50)

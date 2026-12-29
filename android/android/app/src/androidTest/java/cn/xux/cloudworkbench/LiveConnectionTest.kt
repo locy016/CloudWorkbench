@@ -101,6 +101,17 @@ class LiveConnectionTest {
                 captureReviewScreen("metrics-history")
             }
             compose.onNodeWithText("关闭").performClick()
+            compose.runOnIdle {
+                assertTrue(vm.supportsSteer)
+                vm.openProject("任务")
+            }
+            if (vm.threads.isNotEmpty()) {
+                compose.onNodeWithTag("taskBoard").performScrollTo().assertIsDisplayed()
+                if (InstrumentationRegistry.getArguments().getString("review") == "true") {
+                    SystemClock.sleep(400)
+                    captureReviewScreen("task-board")
+                }
+            }
         } finally {
             instrument.runOnMainSync { activity.finish() }
             instrument.waitForIdleSync()

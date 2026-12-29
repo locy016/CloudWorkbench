@@ -189,6 +189,8 @@ class WorkbenchModel internal constructor(
         lastOverviewCheck = null
     }
     var threads by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    internal var supportsSteer by mutableStateOf(false); private set
+    internal val taskControls = TaskControls(prefs)
     var historyThreads by mutableStateOf<List<JSONObject>>(emptyList()); private set
     private var historyThreadsBefore by mutableStateOf<String?>(null)
     internal var historyFilter by mutableStateOf<HistoryFilter?>(null); private set
@@ -390,6 +392,13 @@ class WorkbenchModel internal constructor(
     internal fun startDictation(key: String) {
         if (!foreground || tab != WorkbenchPage.Sessions || projectSection != "对话" || key != draftKey || busy || importingAttachment) return
         dictation.start(key) { appendDraft(key, it) }
+    }
+
+    internal fun insertDraft(text: String) {
+        when {
+            busy || dictation.stage != null || retrySubmission -> error = "请先完成当前输入或核对发送结果"
+            !appendDraft(draftKey, text) -> error = "加入后将超过草稿字数上限，请先精简内容"
+        }
     }
 
     private fun appendDraft(key: String, text: String): Boolean {
@@ -848,9 +857,11 @@ class WorkbenchModel internal constructor(
                 .filter { it.optString("threadId") != selectedId }
             if (busy || selectedId != currentId) return
             threads = recent
+            supportsSteer = summary.optBoolean("supportsSteer")
             recentResults = summary.optJSONArray("recentResults")?.objects().orEmpty()
             projectsWithEmptyThreads = (0 until emptyProjects.length()).mapTo(mutableSetOf(), emptyProjects::getString)
             otherApprovals = pending
+            taskControls.answers.keys.retainAll(summary.getJSONArray("approvals").objects().map { it.getString("id") }.toSet())
         }
         if (selectedId != null && (notice.catchUp || notice.overview || selectedId in notice.threads)) {
             var hasMore: Boolean
@@ -1367,7 +1378,45 @@ class WorkbenchModel internal constructor(
         return request("/v1/attachments", JSONObject().put("threadId", id).put("mime", image.mime).put("data", data))
             .getString("id").also { image.uploadedId = it }
     }
-    fun cancel(id: String) = action { applyActionSnapshot(request("/v1/threads/$id/cancel", JSONObject())) }
+    internal fun stopTask(target: TaskTarget) {
+        if (!serverDataConnected || !target.matches(activeThread)) return
+        action {
+            applyActionSnapshot(request("/v1/threads/${target.id}/cancel", JSONObject().put("expectedTurnId", target.turn)))
+        }
+    }
+
+    internal fun submitInstruction(instruction: Instruction, checkOnly: Boolean) {
+        if (!serverDataConnected || !supportsSteer || busy) return
+        if (checkOnly) {
+            if (instruction != taskControls.pending) return
+        } else if (taskControls.pending != null || !canSteer(instruction.target) ||
+            instruction.text.isBlank() || instruction.text.length > 4000) return
+        action(onFailure = { taskControls.notice = it }) {
+            if (!checkOnly) withContext(Dispatchers.IO) { taskControls.persist(instruction) }
+            taskControls.pending = instruction
+            taskControls.notice = null
+            val result = request("/v1/threads/${instruction.target.id}/steer",
+                instruction.json().put("checkOnly", checkOnly))
+            check(result.getString("requestId") == instruction.requestId)
+            when (result.optString("state")) {
+                "accepted" -> {
+                    check(result.optString("turnId") == instruction.target.turn)
+                    taskControls.clearPending()
+                    taskControls.editing = null
+                    taskControls.accepted = instruction.target.id
+                }
+                "missing", "failed" -> {
+                    taskControls.clearPending()
+                    taskControls.notice = "服务器未受理，已保留文本。核对任务后可重新提交。"
+                }
+                else -> taskControls.notice = "暂时无法确认是否收到。请稍后核对，避免重复发送。"
+            }
+        }
+    }
+
+    internal fun canSteer(target: TaskTarget) = supportsSteer && serverDataConnected &&
+        target.matches(activeThread) && activeThread?.optString("status") == "running" &&
+        pendingApprovals.none { it.optString("threadId") == target.id }
     fun answer(a: JSONObject, decision: String) = action {
         applyActionSnapshot(request("/v1/approvals/${a.getString("id")}", JSONObject().put("decision", decision)))
     }
