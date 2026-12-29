@@ -33,6 +33,8 @@ export class Gateway {
   metrics = new Metrics(); statusInFlight = null;
   approvals = new Map(); loaded = new Set(); lock = false; statusCache = null;
   startingRequestId = null;
+  commands = new Map();
+  stopping = false;
   receiptChecks = new Map();
   constructor({ codex, store, token, cwd, events, sshMobile, readExchangeRates = exchangeRates(), readBuildStatus = buildStatus(),
     newsSources = newsSourceCatalog(), translateNews, builds, releaseApproval,
@@ -61,7 +63,7 @@ export class Gateway {
     codex.on('request', m => { if (!this.closing) this.onRequest(m); });
     codex.on('disconnected', () => {
       if (this.closing) return;
-      this.loaded.clear(); this.approvals.clear();
+      this.loaded.clear(); this.approvals.clear(); this.commands.clear();
       for (const t of store.list()) if (active(t.status)) store.state(t.id, 'interrupted', null, 'Codex 已断开；任务中断，请重新发送');
     });
     this.http = configureHttpTransport(createServer((req, res) => this.handle(req, res)));
@@ -367,7 +369,7 @@ export class Gateway {
           const t = this.store.thread(id);
           if (!t || (body?.expectedTurnId !== undefined && (!t.turnId || t.turnId !== body.expectedTurnId)))
             throw fail(409, '任务已结束或切换，未执行停止操作');
-          if (t.turnId && active(t.status)) await this.codex.rpc('turn/interrupt', { threadId: t.codexId, turnId: t.turnId });
+          if (t.turnId && active(t.status)) await this.interrupt(t);
           return respond(200, this.snapshot(id));
         }
       }
@@ -428,6 +430,43 @@ export class Gateway {
       this.metrics.increment('receiptLookupErrors');
     }
   }
+  async interrupt(thread) {
+    if (this.stopping) throw fail(409, '任务正在停止，请稍后查看');
+    this.stopping = true;
+    const threadId = thread.codexId;
+    const turnId = thread.turnId;
+    // turn/interrupt stops generation but Codex can leave terminal processes alive.
+    // Keep the item IDs even if turn/completed arrives before the RPC response.
+    const items = this.commands.get(turnId);
+    try {
+      await this.codex.rpc('turn/interrupt', { threadId, turnId });
+      if (!items?.size) return;
+      const remaining = async () => {
+        let cursor;
+        const matches = [];
+        do {
+          const page = await this.codex.rpc('thread/backgroundTerminals/list', { threadId, cursor, limit: 100 });
+          for (const terminal of page.data) {
+            if (items.has(terminal.itemId) && terminal.processId &&
+                (!items.get(terminal.itemId) || items.get(terminal.itemId) === terminal.processId)) matches.push(terminal);
+          }
+          cursor = page.nextCursor;
+        } while (cursor);
+        return matches;
+      };
+      try {
+        const terminals = await remaining();
+        for (const { processId } of terminals) {
+          await this.codex.rpc('thread/backgroundTerminals/terminate', { threadId, processId });
+        }
+        if (terminals.length && (await remaining()).length) throw new Error('Terminal still active');
+      } catch {
+        throw fail(409, '已请求停止本轮，但无法确认命令是否已退出，请核对执行记录');
+      }
+    } finally {
+      this.stopping = false;
+    }
+  }
   async steer(id, body) {
     const { requestId, expectedTurnId, text } = body || {};
     if (body?.checkOnly !== undefined && typeof body.checkOnly !== 'boolean') throw fail(400, '回执参数无效');
@@ -458,7 +497,7 @@ export class Gateway {
     if (!project || project.archived) throw fail(409, '工作区不可用');
     if (!thread.codexId || thread.status !== 'running' || thread.turnId !== expectedTurnId ||
         [...this.approvals.values()].some(a => a.threadId === id)) throw fail(409, '任务已切换、结束或正在等待确认');
-    if (this.lock || this.steering) throw fail(409, '正在处理另一条指令，请稍后再试');
+    if (this.lock || this.steering || this.stopping) throw fail(409, '正在处理另一条指令，请稍后再试');
     this.steering = true;
     try {
       this.store.beginRequest(requestId, id, hash);
@@ -503,7 +542,7 @@ export class Gateway {
       const receipt = await this.checkReceipt(thread, b.requestId, true);
       if (receipt.state !== 'failed') return { ...this.snapshot(id), duplicate: true, receipt };
     }
-    if (this.lock || this.store.list().some(t => active(t.status))) throw fail(409, '已有任务正在运行，请等待或取消后再发送');
+    if (this.lock || this.stopping || this.store.list().some(t => active(t.status))) throw fail(409, '已有任务正在运行，请等待或取消后再发送');
     const project = this.projects.find(p => p.id === (thread.projectId || this.legacyProjectId));
     if (!project) throw fail(409, '此会话的项目已撤销接入，请在电脑上检查项目配置');
     if (project.archived) throw fail(409, '此工作区已停用，仅可查看历史会话');
@@ -567,6 +606,7 @@ export class Gateway {
     const remote = p.threadId || p.thread?.id; const id = remote && this.store.local(remote); if (!id) return;
     if (method === 'turn/started') this.store.state(id, 'running', p.turn.id);
     if (method === 'turn/completed') {
+      this.commands.delete(p.turn.id ?? this.store.thread(id).turnId);
       this.store.state(id, p.turn.status === 'completed' ? 'idle' : p.turn.status, null, p.turn.error?.message || null);
       for (const [key, a] of this.approvals) if (a.threadId === id) this.approvals.delete(key);
     }
@@ -585,7 +625,15 @@ export class Gateway {
           this.store.finishRequest(i.clientId, 'accepted', p.turnId);
       }
       if (i.type === 'agentMessage') this.store.message(id, i.id, 'assistant', i.text || '', method.endsWith('completed') ? 'completed' : 'running');
-      if (i.type === 'commandExecution') this.store.message(id, i.id, 'command', `${i.command || ''}\n${i.aggregatedOutput || ''}`, i.status || 'running');
+      if (i.type === 'commandExecution') {
+        if (method === 'item/started' && p.turnId && p.turnId === this.store.thread(id).turnId) {
+          if (!this.commands.has(p.turnId)) this.commands.set(p.turnId, new Map());
+          this.commands.get(p.turnId).set(i.id, i.processId);
+        }
+        if (method === 'item/completed') this.commands.get(p.turnId)?.delete(i.id);
+        const status = i.status === 'inProgress' ? 'running' : i.status || 'running';
+        this.store.message(id, i.id, 'command', `${i.command || ''}\n${i.aggregatedOutput || ''}`, status);
+      }
       if (i.type === 'fileChange') this.store.message(id, i.id, 'change', JSON.stringify(i.changes || [], null, 2), i.status || 'running');
     }
   }
