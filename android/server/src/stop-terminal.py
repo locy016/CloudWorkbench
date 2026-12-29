@@ -24,7 +24,12 @@ def remaining(thread, item, terminate):
             # Pin the PID before checking identity. Never signal by process name or group.
             fd = os.pidfd_open(int(path.name))
             try:
-                if not belongs_to_tool((path / 'environ').read_bytes(), thread, item):
+                try:
+                    environ = (path / 'environ').read_bytes()
+                except PermissionError:
+                    # Never touch protected processes whose identity cannot be checked.
+                    continue
+                if not belongs_to_tool(environ, thread, item):
                     continue
                 found = True
                 if terminate:
