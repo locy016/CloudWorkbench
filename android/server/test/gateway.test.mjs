@@ -447,6 +447,43 @@ test('steer is bound to the current turn, deduplicated, and leaves the normal tu
   assert.equal(count, 1);
   assert.equal((await call(base + '/cancel', { expectedTurnId: 'turn-1' })).body.thread.status, 'interrupted');
 });
+test('stop only terminates outstanding commands from the exact turn and checks for survivors', async t => {
+  const { call, codex, store } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const path = '/v1/threads/' + id;
+  await call(path + '/messages', { requestId: 'stop-terminal-001', text: '只读检查' });
+  const threadId = store.thread(id).codexId;
+  const start = (turnId, itemId, processId) => codex.emit('notification', {
+    method: 'item/started', params: { threadId, turnId, item: {
+      type: 'commandExecution', id: itemId, processId, command: 'sleep 45', status: 'inProgress',
+    } },
+  });
+  start('turn-1', 'own', '123');
+  start('turn-1', 'changed', '789');
+  start('prior', 'old', '456');
+  let stopped = [];
+  let listed = 0;
+  const original = codex.rpc.bind(codex);
+  codex.rpc = async (method, params) => {
+    assert.equal(params.threadId, threadId);
+    if (method === 'thread/backgroundTerminals/list') {
+      if (!params.cursor) return { data: [{ itemId: 'old', processId: '456' }], nextCursor: 'next' };
+      listed++;
+      const data = [{ itemId: 'changed', processId: '999' }];
+      if (!stopped.length) data.push({ itemId: 'own', processId: '123' });
+      return { data };
+    }
+    if (method === 'thread/backgroundTerminals/terminate') {
+      stopped.push(params.processId);
+      return { terminated: true };
+    }
+    return original(method, params);
+  };
+  assert.equal((await call(path + '/cancel', { expectedTurnId: 'turn-1' })).status, 200);
+  assert.equal(store.thread(id).status, 'interrupted');
+  assert.deepEqual(stopped, ['123']);
+  assert.equal(listed, 2);
+});
 test('a lost steer response can be reconciled without sending a second instruction', async t => {
   const { call, codex, store } = await fixture(t);
   const id = (await call('/v1/threads', {})).body.thread.id;
