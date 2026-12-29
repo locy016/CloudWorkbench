@@ -86,6 +86,9 @@ export class Store {
     return this.prepare("SELECT text FROM messages WHERE threadId=? AND id=? AND role='assistant' AND status='completed'").get(threadId, id);
   }
   list() { return this.prepare('SELECT * FROM threads ORDER BY updated DESC LIMIT 100').all(); }
+  hasMessage(threadId, id) {
+    return !!this.prepare('SELECT 1 FROM messages WHERE threadId=? AND id=?').get(threadId, id);
+  }
   recentResults() {
     return this.prepare(`SELECT id,title,projectId,status,updated FROM threads
       WHERE status IN ('idle','failed','interrupted')

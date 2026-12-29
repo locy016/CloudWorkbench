@@ -413,6 +413,57 @@ test('single task limit, idempotency, stream persistence and cancellation', asyn
   await call(`/v1/threads/${a}/cancel`, {});
   assert.equal((await call(`/v1/threads/${a}`)).body.thread.status, 'interrupted');
 });
+test('steer is bound to the current turn, deduplicated, and leaves the normal turn intact', async t => {
+  const { call, codex, store } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const base = '/v1/threads/' + id;
+  const body = { requestId: 'steer-request-001', expectedTurnId: 'turn-1', text: '仅检查，不做修改' };
+  assert.equal((await call('/v1/threads')).body.supportsSteer, true);
+  assert.equal((await call(base + '/steer', body)).status, 409);
+  await call(base + '/messages', { requestId: 'ordinary-request-1', text: '请检查项目' });
+  assert.equal((await call(base + '/steer', { ...body, checkOnly: true })).body.state, 'missing');
+  assert.equal((await call(base + '/steer', { ...body, checkOnly: 'true' })).status, 400);
+  assert.equal((await call(base + '/steer', { ...body, text: ' ' })).status, 400);
+  assert.equal((await call(base + '/steer', { ...body, expectedTurnId: 'stale' })).status, 409);
+  assert.equal((await call(base + '/cancel', { expectedTurnId: 'stale' })).status, 409);
+  const original = codex.rpc.bind(codex);
+  let count = 0;
+  codex.rpc = async (method, args) => {
+    if (method !== 'turn/steer') return original(method, args);
+    count++;
+    assert.equal(args.threadId, store.thread(id).codexId);
+    assert.equal(args.clientUserMessageId, body.requestId);
+    assert.equal(args.input[0].text, body.text);
+    return { turnId: args.expectedTurnId };
+  };
+  assert.equal((await call(base + '/steer', body)).body.state, 'accepted');
+  assert.equal((await call(base + '/steer', body)).body.state, 'accepted');
+  assert.equal((await call(base + '/steer', { ...body, text: '不同内容' })).status, 409);
+  assert.equal(count, 1);
+  assert.equal(store.messages(id).filter(m => m.text === body.text).length, 1);
+  assert.equal(store.thread(id).status, 'running');
+  store.state(id, 'approval', 'turn-1');
+  assert.equal((await call(base + '/steer', { ...body, requestId: 'another-request-1' })).status, 409);
+  assert.equal(count, 1);
+  assert.equal((await call(base + '/cancel', { expectedTurnId: 'turn-1' })).body.thread.status, 'interrupted');
+});
+test('a lost steer response can be reconciled without sending a second instruction', async t => {
+  const { call, codex, store } = await fixture(t);
+  const id = (await call('/v1/threads', {})).body.thread.id;
+  const base = '/v1/threads/' + id;
+  const body = { requestId: 'steer-recovery-1', expectedTurnId: 'turn-1', text: '补充测试' };
+  await call(base + '/messages', { requestId: 'ordinary-request-1', text: '检查' });
+  let attempts = 0;
+  codex.rpc = async method => {
+    if (method === 'turn/steer') { attempts++; throw new Error('timeout'); }
+    return { data: [{ id: 'turn-1', items: [{ type: 'userMessage', clientId: body.requestId }] }] };
+  };
+  assert.equal((await call(base + '/steer', body)).body.state, 'unknown');
+  store.state(id, 'idle');
+  assert.equal((await call(base + '/steer', { ...body, checkOnly: true })).body.state, 'accepted');
+  assert.equal(store.thread(id).status, 'idle');
+  assert.equal(attempts, 1);
+});
 test('approvals remain pending until explicit per-request answer; cannot replay', async t => {
   const { call, codex } = await fixture(t);
   const id = (await call('/v1/threads', {})).body.thread.id;

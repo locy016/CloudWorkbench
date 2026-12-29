@@ -316,6 +316,7 @@ export class Gateway {
           .map(project => project.id);
         return respond(200, {
           threads: this.store.list(), projectsWithEmptyThreads, approvals: [...this.approvals.values()], recentResults: this.store.recentResults(),
+          supportsSteer: true,
         });
       }
       if (req.method === 'POST' && path === '/v1/threads/cleanup') {
@@ -333,7 +334,7 @@ export class Gateway {
         const id = randomUUID(); this.store.create(id, String(b.title || '新的对话').slice(0, 60), project.id, model);
         return respond(201, this.snapshot(id));
       }
-      const match = path.match(/^\/v1\/threads\/([a-zA-Z0-9-]+)(?:\/(messages|cancel|model))?$/);
+      const match = path.match(/^\/v1\/threads\/([a-zA-Z0-9-]+)(?:\/(messages|cancel|model|steer))?$/);
       if (match) {
         const [, id, action] = match;
         const thread = this.store.thread(id);
@@ -358,8 +359,14 @@ export class Gateway {
           return respond(200, { thread: this.store.thread(id) });
         }
         if (req.method === 'POST' && action === 'messages') return respond(200, await this.message(id, await this.body(req)));
+        if (req.method === 'POST' && action === 'steer') {
+          return respond(200, await this.steer(id, await this.body(req, 32768)));
+        }
         if (req.method === 'POST' && action === 'cancel') {
+          const body = await this.body(req, 2048);
           const t = this.store.thread(id);
+          if (!t || (body?.expectedTurnId !== undefined && (!t.turnId || t.turnId !== body.expectedTurnId)))
+            throw fail(409, '任务已结束或切换，未执行停止操作');
           if (t.turnId && active(t.status)) await this.codex.rpc('turn/interrupt', { threadId: t.codexId, turnId: t.turnId });
           return respond(200, this.snapshot(id));
         }
@@ -420,6 +427,57 @@ export class Gateway {
       // An unavailable or incomplete execution history cannot prove rejection.
       this.metrics.increment('receiptLookupErrors');
     }
+  }
+  async steer(id, body) {
+    const { requestId, expectedTurnId, text } = body || {};
+    if (body?.checkOnly !== undefined && typeof body.checkOnly !== 'boolean') throw fail(400, '回执参数无效');
+    if (!validRequestId(requestId) || typeof expectedTurnId !== 'string' || !expectedTurnId.trim() ||
+        typeof text !== 'string' || !text.trim() || text.length > 4000) throw fail(400, '补充指令须为 1–4000 字的文本');
+    const thread = this.store.thread(id);
+    if (!thread) throw fail(404, '会话不存在');
+    const hash = createHash('sha256').update(JSON.stringify(['steer', id, expectedTurnId, text])).digest('hex');
+    const prior = this.store.request(requestId);
+    const confirm = () => {
+      this.store.finishRequest(requestId, 'accepted', expectedTurnId);
+      this.store.message(id, 'steer-' + requestId, 'user', text);
+      return { requestId, state: 'accepted', turnId: expectedTurnId };
+    };
+    // A replay can check a receipt, never inject the instruction again.
+    if (prior) {
+      if (prior.threadId !== id || prior.inputHash !== hash) throw fail(409, '请求编号与原补充指令不符');
+      const receipt = await this.checkReceipt(thread, requestId, true);
+      if (receipt.state === 'accepted') {
+        if (this.store.request(requestId)?.turnId !== expectedTurnId) return { requestId, state: 'unknown' };
+        if (!this.store.hasMessage(id, 'steer-' + requestId)) return confirm();
+        return { ...receipt, turnId: expectedTurnId };
+      }
+      return receipt;
+    }
+    if (body.checkOnly === true) return { requestId, state: 'missing' };
+    const project = this.projects.find(p => p.id === (thread.projectId || this.legacyProjectId));
+    if (!project || project.archived) throw fail(409, '工作区不可用');
+    if (!thread.codexId || thread.status !== 'running' || thread.turnId !== expectedTurnId ||
+        [...this.approvals.values()].some(a => a.threadId === id)) throw fail(409, '任务已切换、结束或正在等待确认');
+    if (this.lock || this.steering) throw fail(409, '正在处理另一条指令，请稍后再试');
+    this.steering = true;
+    try {
+      this.store.beginRequest(requestId, id, hash);
+      this.store.finishRequest(requestId, 'dispatching', expectedTurnId);
+      let result;
+      try {
+        result = await this.codex.rpc('turn/steer', { threadId: thread.codexId, expectedTurnId,
+          clientUserMessageId: requestId, input: textInput(text) });
+      } catch (error) {
+        if (this.store.request(requestId)?.state === 'accepted') return confirm();
+        this.store.finishRequest(requestId, Number.isInteger(error.rpcCode) ? 'failed' : 'unknown', expectedTurnId);
+        return this.receipt(id, requestId);
+      }
+      if (result?.turnId !== expectedTurnId) {
+        this.store.finishRequest(requestId, 'unknown', expectedTurnId);
+        return this.receipt(id, requestId);
+      }
+      return confirm();
+    } finally { this.steering = false; }
   }
   async message(id, b) {
     const thread = this.store.thread(id);
