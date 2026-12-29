@@ -456,8 +456,10 @@ export class Gateway {
       };
       try {
         const terminals = await remaining();
-        for (const { processId } of terminals) {
+        for (const { processId, itemId } of terminals) {
           await this.codex.rpc('thread/backgroundTerminals/terminate', { threadId, processId });
+          // The outer terminal may be gone while its sandbox children are still running.
+          await this.codex.stopTerminalChildren(threadId, itemId);
         }
         if (terminals.length && (await remaining()).length) throw new Error('Terminal still active');
       } catch {
