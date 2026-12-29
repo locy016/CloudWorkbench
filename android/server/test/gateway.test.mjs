@@ -461,7 +461,9 @@ test('stop only terminates outstanding commands from the exact turn and checks f
   start('turn-1', 'own', '123');
   start('turn-1', 'changed', '789');
   start('prior', 'old', '456');
-  let stopped = [];
+  const stopped = [];
+  const reaped = [];
+  codex.stopTerminalChildren = async (thread, item) => reaped.push([thread, item]);
   let listed = 0;
   const original = codex.rpc.bind(codex);
   codex.rpc = async (method, params) => {
@@ -482,6 +484,7 @@ test('stop only terminates outstanding commands from the exact turn and checks f
   assert.equal((await call(path + '/cancel', { expectedTurnId: 'turn-1' })).status, 200);
   assert.equal(store.thread(id).status, 'interrupted');
   assert.deepEqual(stopped, ['123']);
+  assert.deepEqual(reaped, [[threadId, 'own']]);
   assert.equal(listed, 2);
 });
 test('a lost steer response can be reconciled without sending a second instruction', async t => {

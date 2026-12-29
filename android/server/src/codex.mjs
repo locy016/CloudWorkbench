@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
 
@@ -51,5 +53,12 @@ export class Codex extends EventEmitter {
     });
   }
   reply(id, result) { this.send({ id, result }); }
+  async stopTerminalChildren(threadId, itemId) {
+    if (process.platform !== 'linux') return;
+    const script = fileURLToPath(new URL('./stop-terminal.py', import.meta.url));
+    await promisify(execFile)('/usr/bin/python3', ['-I', '-B', script, threadId, itemId], {
+      timeout: 4000, env: {}, maxBuffer: 4096,
+    });
+  }
   close() { this.process?.kill('SIGTERM'); }
 }
