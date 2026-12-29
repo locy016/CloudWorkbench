@@ -133,7 +133,8 @@ internal fun ConversationComposer(vm: WorkbenchModel, statusHint: String?, onEdi
 
     val canAct = vm.connected && vm.hostOnline && !vm.connecting && !vm.busy
     val hasDraft = vm.hasDraft
-    val canSend = canAct && vm.canSendInConversation && speech.stage == null && !vm.importingAttachment && vm.activeThread == null && hasDraft
+    val canSend = canAct && vm.canSendInConversation && speech.stage == null && !vm.importingAttachment &&
+        (vm.activeThread == null || vm.enqueueDraft || vm.needsReceiptCheck) && hasDraft
     val attachmentsEnabled = speech.stage == null && !vm.busy && !vm.importingAttachment
     val error = speech.error ?: vm.attachmentError
     val hint = when {
@@ -259,7 +260,7 @@ internal fun ConversationComposer(vm: WorkbenchModel, statusHint: String?, onEdi
                                         }.testTag("messageInput"),
                                     decorationBox = { inner ->
                                         Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                            if (vm.draft.isEmpty()) Text("输入消息", color = Muted, style = MaterialTheme.typography.bodyLarge)
+                                            if (vm.draft.isEmpty()) Text(if (vm.enqueueDraft) "输入下一项任务" else "输入消息", color = Muted, style = MaterialTheme.typography.bodyLarge)
                                             inner()
                                         }
                                     }
@@ -278,11 +279,17 @@ internal fun ConversationComposer(vm: WorkbenchModel, statusHint: String?, onEdi
                             FilledTonalIconButton(onClick = { vm.taskControls.stopping = target }, enabled = canAct && target != null && vm.serverDataConnected, modifier = Modifier.size(44.dp)) {
                                 Icon(Icons.Outlined.Stop, "取消任务")
                             }
-                        } else if (hasDraft) {
+                        }
+                        if (hasDraft && (!vm.running || vm.enqueueDraft || vm.needsReceiptCheck)) {
                             Button(onClick = { vm.send() }, enabled = canSend,
                                 modifier = Modifier.heightIn(min = 44.dp).testTag("send"),
                                 contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                Text(if (vm.needsReceiptCheck) "核对回执" else if (vm.retrySubmission) "重试" else "发送", maxLines = 1)
+                                Text(when {
+                                    vm.needsReceiptCheck -> "核对回执"
+                                    vm.enqueueDraft -> "排队"
+                                    vm.retrySubmission -> "重试"
+                                    else -> "发送"
+                                }, maxLines = 1)
                             }
                         }
                     }

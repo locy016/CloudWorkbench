@@ -28,6 +28,7 @@ internal class TaskControls(private val prefs: SharedPreferences) {
     }
     val answers = mutableMapOf<String, MutableMap<String, String>>()
     var stopping by mutableStateOf<TaskTarget?>(null)
+    var resuming by mutableStateOf<ResumeTarget?>(null)
     var editing by mutableStateOf<Instruction?>(null)
     var pending by mutableStateOf(prefs.getString("pending-instruction", null)?.let {
         runCatching {

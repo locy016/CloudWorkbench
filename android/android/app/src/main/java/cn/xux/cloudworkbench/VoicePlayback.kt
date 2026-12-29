@@ -43,12 +43,13 @@ internal class VoicePlayback(context: Context) : AutoCloseable {
         return local != null && speech.setVoice(local) == TextToSpeech.SUCCESS
     }
 
-    suspend fun speak(text: String, onLevel: ((Float) -> Unit)? = null): AudioDeviceInfo? {
+    suspend fun speak(text: String, expectedDeviceId: Int? = null, onLevel: ((Float) -> Unit)? = null): AudioDeviceInfo? {
         val speech = engine ?: return null
         val spoken = voiceReadingText(text).takeIf(String::isNotBlank) ?: return null
         val audio = app.getSystemService(AudioManager::class.java) ?: return null
         val reading = synthesize(speech, spoken) ?: return null
         val output = audio.voiceOutput() ?: error("没有可用的朗读输出，可在会话中查看文字回复")
+        if (expectedDeviceId != null && output.id != expectedDeviceId) error("音频设备已切换，朗读已停止")
         if (!play(audio, output, reading, onLevel)) {
             if (output.isBluetoothPlayback || audio.voiceOutput()?.isBluetoothPlayback == true) {
                 error("蓝牙朗读已中断，可在会话中查看文字回复")
@@ -245,10 +246,14 @@ private val webAddress = Regex("""https?://\S+""")
 private val lineMarker = Regex("(?m)^\\s*(?:#{1,6}|[-*+]|>)\\s+")
 private val whitespace = Regex("\\s+")
 
-internal fun voiceReadingText(text: String): String {
-    val plain = text.replace(codeBlock, "。代码见文字回复。")
+internal fun voicePlainText(text: String): String =
+    text.replace(codeBlock, "。代码见文字回复。")
+        .replace(Regex("""!?\[([^\]]*)]\((?:sandbox:)?/[^)]+\)"""), "$1")
         .replace(markdownLink, "$1").replace(webAddress, "").replace(lineMarker, "")
         .replace("**", "").replace("`", "").replace(whitespace, " ").trim()
+
+internal fun voiceReadingText(text: String): String {
+    val plain = voicePlainText(text)
     return if (plain.length <= 480) plain else {
         val end = if (plain[479].isHighSurrogate()) 479 else 480
         plain.take(end) + "。其余内容请查看文字回复。"

@@ -11,6 +11,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceChatLogicTest {
+    @Test fun longReadingKeepsTheLastSentenceAndSkipsTableMarkersCodeAndImagePaths() {
+        val prose = "今天查看进度。".repeat(160)
+        val lines = readingSegments("## 进度\n$prose\n|任务|状态|\n|---|---|\n|网关|通过|\n" +
+            "```sh\necho SECRET\n```\n[示例图](sandbox:/tmp/demo.png)\n最后一句。")
+        val spoken = lines.joinToString("")
+        assertTrue(lines.size >= 3 && lines.all { it.length <= 360 })
+        assertTrue(spoken.contains(prose) && spoken.contains("任务，网关") && spoken.endsWith("最后一句。"))
+        assertFalse(spoken.contains("SECRET") || spoken.contains("/tmp/") || spoken.contains('|'))
+    }
     @Test fun startsTheNextTurnAfterThePreviousReplyFinishes() = runBlocking {
         val turns = ArrayDeque(listOf("第一轮", "第二轮"))
         val calls = mutableListOf<String>()

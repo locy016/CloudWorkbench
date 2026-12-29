@@ -72,7 +72,10 @@ internal fun VoiceChatWindow(
     reply: String,
     level: () -> Float,
     onFinishSpeech: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onSkip: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+    onTasks: (() -> Unit)? = null
 ) {
     val failed = phase == VoiceDialogPhase.Failed
     val errorColor = MaterialTheme.colorScheme.error
@@ -105,7 +108,10 @@ internal fun VoiceChatWindow(
                     if (transcript.isNotBlank()) VoiceChatText("你说", transcript, "voiceChatTranscript", AccentSurface, 4)
                     if (reply.isNotBlank()) VoiceChatText("助理回复", reply, "voiceChatReply", Background, 6)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                ActionRow(Modifier.fillMaxWidth()) {
+                    if (onSkip != null) OutlinedButton(onClick = onSkip, modifier = Modifier.testTag("skipReading")) { Text("跳过朗读，继续说") }
+                    if (onRetry != null) OutlinedButton(onClick = onRetry) { Text("重新聆听") }
+                    if (onTasks != null) OutlinedButton(onClick = onTasks) { Text("查看待确认") }
                     if (phase == VoiceDialogPhase.Listening) {
                         OutlinedButton(onClick = onFinishSpeech, modifier = Modifier.heightIn(min = 48.dp)) { Text("说完了") }
                     }

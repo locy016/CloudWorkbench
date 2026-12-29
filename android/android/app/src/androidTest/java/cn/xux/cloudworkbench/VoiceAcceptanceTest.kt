@@ -28,6 +28,21 @@ import org.junit.Rule
 import org.junit.Test
 
 class VoiceAcceptanceTest {
+    @Test fun skipReadingAndRetryRouteToTheirOwnActions() {
+        val phase = androidx.compose.runtime.mutableStateOf(VoiceDialogPhase.Reading)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WorkbenchTheme {
+                    VoiceChatWindow(phase.value, null, "检查任务", "已完成", { 0f }, {}, {},
+                        onSkip = if (phase.value == VoiceDialogPhase.Reading) ({ phase.value = VoiceDialogPhase.Failed }) else null,
+                        onRetry = if (phase.value == VoiceDialogPhase.Failed) ({ phase.value = VoiceDialogPhase.Listening }) else null)
+                }
+            }
+        }
+        compose.onNodeWithTag("skipReading").performClick()
+        compose.onNodeWithText("重新聆听").performClick()
+        compose.onNodeWithText("说完了").assertExists()
+    }
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val bluetoothOutputs = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
         AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_BLE_BROADCAST)

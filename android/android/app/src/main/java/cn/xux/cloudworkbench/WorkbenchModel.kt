@@ -191,6 +191,10 @@ class WorkbenchModel internal constructor(
     var threads by mutableStateOf<List<JSONObject>>(emptyList()); private set
     internal var supportsSteer by mutableStateOf(false); private set
     internal val taskControls = TaskControls(prefs)
+    internal val reader = ReplyReader(app, viewModelScope) { error = it }
+    internal var taskQueue by mutableStateOf<QueueSnapshot?>(null); private set
+    internal val enqueueDraft get() = taskQueue?.let { it.paused || it.items.isNotEmpty() || activeThread != null } == true
+    internal val hasQueuedHere get() = taskQueue?.items?.any { it.threadId == currentId } == true
     var historyThreads by mutableStateOf<List<JSONObject>>(emptyList()); private set
     private var historyThreadsBefore by mutableStateOf<String?>(null)
     internal var historyFilter by mutableStateOf<HistoryFilter?>(null); private set
@@ -219,7 +223,7 @@ class WorkbenchModel internal constructor(
         ?: conversationModel ?: if (currentId != null) "沿用会话模型"
         else models.firstOrNull { it.default }?.name ?: "默认模型"
     internal val canChooseConversationModel get() =
-        connected && hostOnline && !connecting && !reconnecting && !busy && !running && canSendInConversation
+        connected && hostOnline && !connecting && !reconnecting && !busy && !running && !hasQueuedHere && canSendInConversation
     var hostOnline by mutableStateOf(false); private set
     val hostName = "阿里云 · Ubuntu"
     var currentId by mutableStateOf(prefs.getString("thread-cloud", prefs.getString("thread", null))); private set
@@ -390,6 +394,7 @@ class WorkbenchModel internal constructor(
     }
 
     internal fun startDictation(key: String) {
+        reader.stop()
         if (!foreground || tab != WorkbenchPage.Sessions || projectSection != "对话" || key != draftKey || busy || importingAttachment) return
         dictation.start(key) { appendDraft(key, it) }
     }
@@ -419,7 +424,7 @@ class WorkbenchModel internal constructor(
     internal val isCloudAssistant get() = projectId == "cloud-assistant" &&
         (currentId == null || current?.let(::threadProjectId) == "cloud-assistant")
     internal val canStartVoiceChat get() = isCloudAssistant && connected && hostOnline && !connecting && !reconnecting &&
-        canSendInConversation && !busy && activeThread == null && dictation.stage == null && !hasDraft && !importingAttachment
+        canSendInConversation && !busy && activeThread == null && !enqueueDraft && dictation.stage == null && !hasDraft && !importingAttachment
     val canCleanEmptyThreads get() = projectId in projectsWithEmptyThreads
     val activeThread get() = current?.takeIf { it.optString("status") in activeTaskStates }
         ?: threads.firstOrNull { it.optString("id") != currentId && it.optString("status") in activeTaskStates }
@@ -470,6 +475,7 @@ class WorkbenchModel internal constructor(
         if (foreground == value) return
         foreground = value
         if (!value) {
+            reader.stop()
             dictation.stop()
             backgroundPause = viewModelScope.launch {
                 delay(BACKGROUND_SYNC_GRACE_MS)
@@ -858,6 +864,7 @@ class WorkbenchModel internal constructor(
             if (busy || selectedId != currentId) return
             threads = recent
             supportsSteer = summary.optBoolean("supportsSteer")
+            taskQueue = summary.optJSONObject("taskQueue")?.let(::parseQueue)
             recentResults = summary.optJSONArray("recentResults")?.objects().orEmpty()
             projectsWithEmptyThreads = (0 until emptyProjects.length()).mapTo(mutableSetOf(), emptyProjects::getString)
             otherApprovals = pending
@@ -1069,6 +1076,7 @@ class WorkbenchModel internal constructor(
         }
     }
     private fun snapshot(j: JSONObject) {
+        j.optJSONObject("taskQueue")?.let { taskQueue = parseQueue(it) }
         applyConversation(j.getJSONObject("thread"), mergeMessages(messages, j.getJSONArray("messages").objects()),
             j.getJSONArray("approvals").objects(), SubmissionReceipt.parse(j))
     }
@@ -1083,7 +1091,11 @@ class WorkbenchModel internal constructor(
         val attempt = drafts[id]?.attempt ?: return
         // A stored user message may predate turn/start. Preserve the attempt until a receipt arrives.
         if (receipt == null || receipt.requestId != attempt.requestId) return
-        if (receipt.state == "accepted") completeSubmission(id, attempt)
+        if (receipt.state == "accepted" || receipt.state == "queued") completeSubmission(id, attempt)
+        else if (receipt.state == "cancelled") {
+            saveDraft(id, draftRecord(id).copy(attempt = null))
+            error = "已从队列移除，草稿保留在本机"
+        }
         else {
             receipts[id] = receipt
             if (receipt.state in setOf("missing", "failed") && error == SUBMISSION_UNCONFIRMED) error = null
@@ -1267,7 +1279,7 @@ class WorkbenchModel internal constructor(
         otherApprovals = otherApprovals.filter { it.optString("threadId") != currentId } + approvals
     }
     fun send() {
-        if (!canSendInConversation || activeThread != null || importingAttachment || dictation.stage != null) return
+        if (!canSendInConversation || importingAttachment || dictation.stage != null) return
         val draftAtSend = draftRecord(draftKey)
         val text = draftAtSend.messageText() ?: return
         if (needsReceiptCheck) {
@@ -1275,7 +1287,13 @@ class WorkbenchModel internal constructor(
             action { applyUpdates(readUpdates(id, foregroundRequest = true)) }
             return
         }
-        action { submitDraft(text, draftAtSend.text) }
+        val enqueue = enqueueDraft
+        if (!enqueue && activeThread != null) return
+        if (enqueue && taskQueue?.let { it.items.size >= it.limit } == true) {
+            error = "队列已满，草稿已保留"
+            return
+        }
+        action { submitDraft(text, draftAtSend.text, enqueue) }
     }
 
     internal fun sendVoiceTurn(text: String): Deferred<VoiceSubmission> {
@@ -1315,7 +1333,7 @@ class WorkbenchModel internal constructor(
         } ?: error("助理仍在处理，可回到会话查看进度")
     }
 
-    private suspend fun submitDraft(text: String, draftAtSend: String): VoiceSubmission {
+    private suspend fun submitDraft(text: String, draftAtSend: String, enqueue: Boolean = false): VoiceSubmission {
         val id = currentId ?: run {
             val key = draftKey
             val create = JSONObject().put("title", "新的对话").put("projectId", projectId)
@@ -1327,9 +1345,9 @@ class WorkbenchModel internal constructor(
             attachmentErrors.remove(key)
             new
         }
-        return VoiceSubmission(id, submitMessage(id, text, draftAtSend))
+        return VoiceSubmission(id, submitMessage(id, text, draftAtSend, enqueue))
     }
-    private suspend fun submitMessage(id: String, text: String, draftAtSend: String): String {
+    private suspend fun submitMessage(id: String, text: String, draftAtSend: String, enqueue: Boolean = false): String {
         val record = draftRecord(id)
         val images = record.uploads
         val localIds = images.map { it.localId }
@@ -1337,6 +1355,7 @@ class WorkbenchModel internal constructor(
             ?: UUID.randomUUID().toString()
         val attempt = MessageAttempt(requestId, text, localIds, draftAtSend, projectId, conversationTitle)
         val body = JSONObject().put("text", text).put("requestId", requestId)
+        if (enqueue) body.put("enqueue", true)
         record.browser?.let { body.put("browserContext", it.context) }
         receivedThread = null
         receipts.remove(id)
@@ -1378,6 +1397,41 @@ class WorkbenchModel internal constructor(
         return request("/v1/attachments", JSONObject().put("threadId", id).put("mime", image.mime).put("data", data))
             .getString("id").also { image.uploadedId = it }
     }
+    internal fun editQueue(operation: String, item: QueuedTask? = null, priority: Int? = null) {
+        if (!serverDataConnected || taskQueue == null) return
+        action {
+            val body = JSONObject().put("action", operation)
+            item?.let { body.put("requestId", it.requestId) }
+            priority?.let { body.put("priority", it) }
+            taskQueue = parseQueue(request("/v1/task-queue", body))
+        }
+    }
+
+    internal fun canResume(target: ResumeTarget): Boolean {
+        val thread = current?.takeIf { it.optString("id") == target.id }
+            ?: threads.firstOrNull { it.optString("id") == target.id } ?: return false
+        return taskQueue != null && serverDataConnected && !busy && activeThread == null &&
+            (taskQueue?.paused == true || taskQueue?.items?.isEmpty() == true) &&
+            thread.optString("status") == "interrupted" && thread.optLong("updated") == target.updated &&
+            !thread.isNull("codexId") && projects.none { it.optString("id") == threadProjectId(thread) && it.optBoolean("archived") }
+    }
+
+    internal fun resumeTask(target: ResumeTarget) {
+        if (!canResume(target)) return
+        action {
+            val requestId = UUID.nameUUIDFromBytes("resume:${target.id}:${target.updated}".toByteArray()).toString()
+            val response = request("/v1/threads/${target.id}/resume", JSONObject()
+                .put("requestId", requestId).put("expectedUpdated", target.updated))
+            if (currentId == target.id) snapshot(response)
+            else {
+                val updates = readUpdates(target.id, foregroundRequest = true)
+                selectConversation(updates.thread)
+                applyUpdates(updates)
+            }
+            openProject()
+        }
+    }
+
     internal fun stopTask(target: TaskTarget) {
         if (!serverDataConnected || !target.matches(activeThread)) return
         action {

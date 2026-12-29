@@ -722,6 +722,7 @@ class ReconnectionTest {
             compose.onNodeWithText("确认停止").assertIsDisplayed()
             compose.onNodeWithText("返回").performClick()
             compose.onNodeWithText("补充指令").performClick()
+            compose.onNodeWithText("语音补充").assertExists()
             compose.onNodeWithText("先汇报进展").performClick()
             compose.onNodeWithTag("instructionText").assertTextContains("先汇报进展")
             if (InstrumentationRegistry.getArguments().getString("review") == "true") captureReviewScreen("instruction")
@@ -762,6 +763,46 @@ class ReconnectionTest {
             assertTrue(gateway.posted.isEmpty())
             onMain { recreateModel() }
             assertTrue(onMain { RESULT_THREAD in model.taskControls.followed })
+        }
+    }
+
+    @Test
+    fun formattedReplyKeepsOriginalAndImagePreviewLinks() {
+        val sample = """
+            ## 今日任务进展
+            **已完成** 2 项，剩余 1 项待确认。
+            - [x] 检查生产网关连接
+            - [ ] 核对发布清单
+            > 暂停队列不会中断正在执行的任务。
+            | 任务 | 优先级 | 状态 |
+            | --- | --- | --- |
+            | 服务检查 | 高 | 已完成 |
+            | 核对清单 | 普通 | 等待中 |
+            ```kotlin
+            val pending = tasks.filter { it.waiting }
+            ```
+            [查看图片](sandbox:/tmp/sample.png)
+        """.trimIndent()
+        val parts = replyParts(sample)
+        assertEquals(3, parts.filterIsInstance<ReplyPart.Table>().single().rows.size)
+        assertEquals("kotlin", parts.filterIsInstance<ReplyPart.Code>().single().language)
+        assertEquals(1, richLine("[查看图片](sandbox:/tmp/sample.png)", "m") { }.getLinkAnnotations(0, 4).size)
+        assertTrue(replyParts("```\n# 原始").single() is ReplyPart.Lines)
+        onMain { gateway.resultText = sample; model.select(RESULT_THREAD) }
+        await { model.currentId == RESULT_THREAD && !model.busy }
+        withScreen {
+            compose.onNodeWithTag("replyTable").assertExists()
+            compose.onNodeWithText("今日任务进展").assertExists()
+            compose.onNodeWithText("复制代码").assertExists()
+            compose.onNodeWithText("朗读").assertExists()
+            if (InstrumentationRegistry.getArguments().getString("review") == "true") {
+                SystemClock.sleep(500)
+                captureReviewScreen("rich-reply")
+            }
+            compose.onNodeWithText("原文").performClick()
+            compose.onNodeWithText(sample).assertExists()
+            compose.onNodeWithText("排版").performClick()
+            compose.onNodeWithTag("replyTable").assertExists()
         }
     }
 
@@ -813,6 +854,7 @@ class ReconnectionTest {
         var hideReceiptMessages = false
         var uncertain = false
         var threadStatus = "idle"
+        var resultText = "验收结果已就绪"
         val instructions = mutableListOf<JSONObject>()
         var uploads = 0
         val posted = mutableListOf<String>()
@@ -890,7 +932,7 @@ class ReconnectionTest {
                         .put("hasMore", false).put("reset", true).put("messages", JSONArray()).put("approvals", JSONArray(approvals))
                 }
                 if (path.startsWith("/v1/threads/$RESULT_THREAD/updates?")) {
-                    return update("result-cursor", listOf(message("latest-result", "验收结果已就绪", 50)), reset = true)
+                    return update("result-cursor", listOf(message("latest-result", resultText, 50).put("status", "completed")), reset = true)
                         .put("thread", resultThread())
                 }
                 if (path.startsWith("/v1/approvals/")) {

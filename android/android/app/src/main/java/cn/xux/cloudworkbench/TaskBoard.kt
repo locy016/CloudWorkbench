@@ -88,6 +88,10 @@ internal fun TaskBoard(vm: WorkbenchModel) {
                     }
                     TaskBadge(item.state, if (vm.serverDataConnected) tone else TaskTone.Neutral)
                 }
+                if (item.updated != null) {
+                    val target = ResumeTarget(item.id, item.updated, item.title)
+                    if (vm.canResume(target)) ResumeButton(vm, target)
+                }
                 IconToggleButton(checked = star, onCheckedChange = { controls.follow(item.id) },
                     modifier = Modifier.testTag("follow-${item.id}")) {
                     Icon(if (star) Icons.Outlined.Star else Icons.Outlined.StarBorder, if (star) "取消关注" else "关注",

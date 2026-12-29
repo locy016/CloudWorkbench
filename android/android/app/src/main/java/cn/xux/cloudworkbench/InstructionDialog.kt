@@ -15,6 +15,10 @@ import androidx.compose.ui.unit.dp
 
 import androidx.compose.foundation.text.selection.SelectionContainer
 import android.widget.Toast
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
@@ -54,8 +58,53 @@ internal fun InstructionBar(vm: WorkbenchModel) {
 
 @Composable
 internal fun SteerButton(vm: WorkbenchModel, target: TaskTarget) {
-    TextButton(onClick = { vm.dictation.stop(); vm.taskControls.open(target) },
+    TextButton(onClick = { vm.reader.stop(); vm.dictation.stop(); vm.taskControls.open(target) },
         enabled = !vm.busy && vm.canSteer(target) && vm.taskControls.pending == null) { Text("补充指令") }
+}
+
+@Composable
+private fun InstructionVoiceInput(vm: WorkbenchModel, draft: Instruction) {
+    val key = draft.requestId
+    val speech = vm.dictation
+    val context = LocalContext.current
+    val controls = vm.taskControls
+    val stage = speech.stage.takeIf { speech.owner == key }
+    var used by remember(key) { mutableStateOf(false) }
+    DisposableEffect(key) { onDispose { speech.discard(key) } }
+    fun start() {
+        if (controls.editing?.requestId != key || controls.pending != null || !vm.canSteer(draft.target)) return
+        vm.reader.stop()
+        used = true
+        speech.start(key) { text ->
+            val current = controls.editing
+            val combined = listOf(draft.text, text).filter { it.isNotBlank() }.joinToString("\n")
+            if (current?.requestId == key && combined.length <= 4000) {
+                controls.editing = current.copy(text = combined)
+                true
+            } else false
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) start() else controls.notice = "未获得麦克风权限，仍可输入文字"
+    }
+    TextButton(onClick = {
+        when {
+            stage != null -> speech.stop(key)
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> start()
+            else -> permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }, enabled = !vm.busy && (stage == OfflineDictation.Stage.Listening ||
+        (speech.stage == null && vm.canSteer(draft.target)))) {
+        Icon(Icons.Outlined.Mic, null)
+        Text(when (stage) {
+            null -> "语音补充"
+            OfflineDictation.Stage.Listening -> "说完了"
+            OfflineDictation.Stage.Preparing -> "正在准备…"
+            OfflineDictation.Stage.Finishing -> "正在整理…"
+        })
+    }
+    if (stage != null) Text(speech.partial.ifBlank { "识别后可编辑，确认后才发送" }, color = Muted)
+    if (used) speech.error?.let { Text(it, color = Amber) }
 }
 
 @Composable
@@ -80,6 +129,7 @@ internal fun TaskDialogs(vm: WorkbenchModel) {
     val checking = controls.pending != null
     val available = vm.canSteer(draft.target)
     var forgetting by remember(draft.requestId) { mutableStateOf(false) }
+    val recording = vm.dictation.stage != null && vm.dictation.owner == draft.requestId
     fun dismiss() { if (!vm.busy) controls.editing = null }
     AlertDialog(onDismissRequest = ::dismiss, title = { Text(if (checking) "核对补充指令" else "补充指令") },
         text = {
@@ -92,9 +142,10 @@ internal fun TaskDialogs(vm: WorkbenchModel) {
                 }, color = Muted)
                 if (checking) SelectionContainer { Text(draft.text) } else {
                     OutlinedTextField(draft.text, { if (it.length <= 4000) controls.editing = draft.copy(text = it) },
-                        Modifier.fillMaxWidth().testTag("instructionText"), enabled = !vm.busy, minLines = 2, maxLines = 5,
+                        Modifier.fillMaxWidth().testTag("instructionText"), enabled = !vm.busy && !recording, minLines = 2, maxLines = 5,
                         placeholder = { Text("补充要求或调整方向") }, supportingText = { Text("${draft.text.length} / 4000") })
-                    if (draft.text.isBlank() && !vm.busy) ActionRow {
+                    InstructionVoiceInput(vm, draft)
+                    if (draft.text.isBlank() && !vm.busy && !recording) ActionRow {
                         listOf("先汇报进展", "只检查，暂时不要修改").forEach { prompt ->
                             OutlinedButton(onClick = { controls.editing = draft.copy(text = prompt) }) { Text(prompt) }
                         }
@@ -110,7 +161,7 @@ internal fun TaskDialogs(vm: WorkbenchModel) {
             }
         }, confirmButton = {
             Button(onClick = { vm.submitInstruction(draft, checking) }, enabled = !vm.busy &&
-                if (checking) vm.supportsSteer && vm.serverDataConnected else available && draft.text.isNotBlank()) {
+                if (checking) vm.supportsSteer && vm.serverDataConnected else available && !recording && draft.text.isNotBlank()) {
                 Text(if (vm.busy) "处理中…" else if (checking) "查询回执" else "发送补充")
             }
         }, dismissButton = { TextButton(onClick = ::dismiss, enabled = !vm.busy) { Text("关闭") } })

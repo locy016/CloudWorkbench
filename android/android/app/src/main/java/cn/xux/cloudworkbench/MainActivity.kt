@@ -698,6 +698,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
 @Composable private fun ProjectPage(vm: WorkbenchModel) {
     if (vm.projectSection == "任务") Tasks(vm) else Conversations(vm)
     TaskDialogs(vm)
+    ResumeDialog(vm)
 }
 
 @Composable private fun ProjectSections(vm: WorkbenchModel, modifier: Modifier) {
@@ -718,6 +719,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun Conversations(vm: WorkbenchModel) {
+    DisposableEffect(vm.currentId) { onDispose { vm.reader.stop() } }
     var history by rememberSaveable { mutableStateOf(false) }
     var editorFocused by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf<String?>(null) }
@@ -773,6 +775,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(when {
                     vm.draftThreadMissing -> "原会话已不可用，草稿保存在本机"
+                    vm.hasQueuedHere -> "任务已排队，执行时会显示在这里"
                     vm.current != null -> "这个会话还没有消息"
                     vm.reconnecting -> "连接恢复后将继续读取会话"
                     vm.connecting || vm.hostOnline -> "正在读取会话…"
@@ -826,7 +829,15 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 Text("回到最新消息 ↓")
             }
         }
-        if (!keyboardOpen && !floatingKeyboard) InstructionBar(vm)
+        if (vm.reader.reading != null) Row(Modifier.fillMaxWidth().padding(horizontal = LocalPagePadding.current),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(vm.reader.progress, Modifier.weight(1f), color = Accent)
+            TextButton(onClick = vm.reader::stop, modifier = Modifier.testTag("stopReading")) { Text("停止朗读") }
+        }
+        if (!keyboardOpen && !floatingKeyboard) {
+            InstructionBar(vm)
+            QueueShortcuts(vm)
+        }
         vm.current?.optString("error")?.takeIf { it.isNotBlank() && it != "null" }?.let { Text(it, Modifier.padding(horizontal = LocalPagePadding.current), color = Amber, fontSize = 12.sp) }
         if (!keyboardOpen && vm.pendingApprovals.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Surface(onClick = { vm.openProject("任务") }, color = WarmSurface, shape = RoundedCornerShape(14.dp),
@@ -849,9 +860,11 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 } else {
                     val hint = when {
                         vm.busy -> "正在提交…"
-                        vm.submissionHint != null -> vm.submissionHint
+                        vm.needsReceiptCheck -> vm.submissionHint
                         !vm.hostOnline -> "设备未连接，草稿暂存于应用内"
                         !vm.canSendInConversation -> "当前会话或项目不可用，草稿保存在本机"
+                        vm.enqueueDraft -> if (vm.taskQueue?.paused == true) "队列已暂停 · 仍可添加任务" else "排队将开启下一轮，补充指令用于当前任务"
+                        vm.submissionHint != null -> vm.submissionHint
                         vm.running -> "任务进行中"
                         vm.activeThread != null -> "另一个会话正在执行任务"
                         else -> null
@@ -1009,6 +1022,8 @@ private data class MetricValue(val label: String, val value: String, val hint: S
 
 @Composable private fun Message(vm: WorkbenchModel, m: JSONObject, openImage: (ConversationImageLink) -> Unit) {
     val role = m.getString("role"); val user = role == "user"; val tool = role in listOf("command", "change")
+    var source by rememberSaveable(m.getString("id")) { mutableStateOf(false) }
+    val formatted = role == "assistant" && m.optString("status") == "completed"
     var expanded by remember(m.getString("id")) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
         Column(Modifier.widthIn(max = if (user) 640.dp else 800.dp).testTag("message-$role"),
@@ -1020,8 +1035,8 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     val text = m.optString("text")
                     SelectionContainer {
-                        if (role == "assistant" && m.optString("status") == "completed") {
-                            Text(conversationImageLinks(text, m.getString("id"), openImage), fontSize = 15.sp, lineHeight = 23.sp)
+                        if (formatted && !source) {
+                            ConversationReply(text, m.getString("id"), openImage)
                         } else {
                             Text(if (tool && !expanded) text.take(360) else text,
                                 fontSize = if (tool) 12.sp else 15.sp, lineHeight = if (tool) 18.sp else 23.sp,
@@ -1031,7 +1046,12 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                     if (tool && text.length > 360) TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起" else "展开完整记录") }
                     if (!tool && text.isNotBlank() && m.optString("status") != "running") {
                         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        Row {
+                        ActionRow {
+                            if (formatted) TextButton(onClick = { source = !source }) { Text(if (source) "排版" else "原文") }
+                            if (formatted && vm.reader.reading != m.getString("id")) {
+                                TextButton(onClick = { vm.reader.toggle(m.getString("id"), text) },
+                                    enabled = vm.dictation.stage == null) { Text("朗读") }
+                            }
                             TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)) }) { Text("复制") }
                             if (!vm.selectedConversationArchived) TextButton(onClick = {
                                 val quote = text.take(800).dropLastWhile { it.isHighSurrogate() }.trimEnd()
@@ -1043,6 +1063,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
                         }
                     }
                     if (m.optString("status") == "interrupted") Text("已中断", style = MaterialTheme.typography.labelMedium)
+                    if (m.optString("status") == "failed") Text("执行未完成", color = Amber, style = MaterialTheme.typography.labelMedium)
                     if (m.optString("status") == "running") Text("进行中…", color = Accent,
                         style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
                 }
@@ -1081,7 +1102,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             Text("待你确认", style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("pendingTaskApprovals"))
             vm.pendingApprovals.forEach { a -> key(a.getString("id")) { ApprovalCard(a, vm) } }
         }
-        if (task == null && vm.pendingApprovals.isEmpty()) {
+        if (task == null && vm.pendingApprovals.isEmpty() && vm.taskQueue == null) {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(if (connected) Icons.Outlined.TaskAlt else Icons.Outlined.CloudOff, null,
@@ -1110,6 +1131,7 @@ private data class MetricValue(val label: String, val value: String, val hint: S
             }
         }
         if (vm.taskControls.pending != null) InstructionBar(vm)
+        QueuePanel(vm)
         TaskBoard(vm)
         if (!releaseFirst) operations(connected)
     }

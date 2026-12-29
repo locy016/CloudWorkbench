@@ -17,6 +17,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 internal enum class VoiceChatStage { Preparing, Waiting, Reading }
@@ -42,6 +44,7 @@ internal fun VoiceChatControl(vm: WorkbenchModel) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var open by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
     var denied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         denied = !granted
@@ -55,6 +58,7 @@ internal fun VoiceChatControl(vm: WorkbenchModel) {
         onDispose { lifecycle.removeObserver(observer) }
     }
     TextButton(enabled = vm.canStartVoiceChat, modifier = Modifier.testTag("startVoiceChat"), onClick = {
+        vm.reader.stop()
         denied = false
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) open = true
         else permission.launch(Manifest.permission.RECORD_AUDIO)
@@ -67,11 +71,11 @@ internal fun VoiceChatControl(vm: WorkbenchModel) {
             text = { Text("开启语音聊天需要允许使用麦克风。可以在系统设置中开启。") },
             confirmButton = { TextButton(onClick = { denied = false }) { Text("知道了") } })
     }
-    if (open) VoiceChatDialog(vm) { open = false }
+    if (open) key(attempt) { VoiceChatDialog(vm, onRetry = { attempt++ }, onClose = { open = false }) }
 }
 
 @Composable
-private fun VoiceChatDialog(vm: WorkbenchModel, onClose: () -> Unit) {
+private fun VoiceChatDialog(vm: WorkbenchModel, onRetry: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val playback = remember { VoicePlayback(context) }
     val owner = remember { "voice-chat-${UUID.randomUUID()}" }
@@ -80,6 +84,7 @@ private fun VoiceChatDialog(vm: WorkbenchModel, onClose: () -> Unit) {
     var reply by remember { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
     var playbackLevel by remember { mutableFloatStateOf(0f) }
+    var skipReading by remember { mutableStateOf<(() -> Unit)?>(null) }
     val captureStage = vm.dictation.stage.takeIf { vm.dictation.owner == owner }
     val listening = captureStage == OfflineDictation.Stage.Listening
     val partial = vm.dictation.partial.takeIf { listening && it.isNotBlank() }
@@ -98,13 +103,17 @@ private fun VoiceChatDialog(vm: WorkbenchModel, onClose: () -> Unit) {
                     vm.dictation.captureTurn(owner) ?: error(vm.dictation.error ?: "没有识别到语音")
                 },
                 exchange = { vm.awaitVoiceReply(vm.sendVoiceTurn(it).await()) },
-                speak = {
+                speak = { answer -> coroutineScope {
                     playbackLevel = 0f
-                    check(playback.speak(it) { level ->
-                        phase = VoiceDialogPhase.Reading
-                        playbackLevel = level
-                    } != null) { "朗读已中断，可在会话中查看文字回复" }
-                },
+                    val reading = launch {
+                        check(playback.speak(answer) { level ->
+                            phase = VoiceDialogPhase.Reading
+                            playbackLevel = level
+                        } != null) { "朗读已中断，可在会话中查看文字回复" }
+                    }
+                    skipReading = { reading.cancel() }
+                    try { reading.join() } finally { skipReading = null; playbackLevel = 0f }
+                } },
                 onStage = { stage, text ->
                     phase = when (stage) {
                         VoiceChatStage.Preparing -> VoiceDialogPhase.Preparing
@@ -134,5 +143,10 @@ private fun VoiceChatDialog(vm: WorkbenchModel, onClose: () -> Unit) {
     }
     VoiceChatWindow(displayPhase, failure, partial ?: heard, reply,
         level = { if (listening) vm.dictation.voiceLevel else playbackLevel },
-        onFinishSpeech = { vm.dictation.stop(owner) }, onClose = onClose)
+        onFinishSpeech = { vm.dictation.stop(owner) }, onClose = onClose,
+        onSkip = skipReading,
+        onRetry = onRetry.takeIf { failure != null && vm.canStartVoiceChat },
+        onTasks = if (failure != null && vm.pendingApprovals.isNotEmpty()) {
+            { onClose(); vm.openProject("任务") }
+        } else null)
 }
